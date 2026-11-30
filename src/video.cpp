@@ -2481,6 +2481,34 @@ namespace video {
     VUI_PARAMS = 0x01,  ///< VUI parameters
   };
 
+  template<class Encode>
+  static packet_t encode_probe_packet(Encode &&encode_frame) {
+    // The low-latency probe runs at 60 FPS. Allow up to two seconds' worth of
+    // frames for a buffering encoder, even when it immediately accepts frames.
+    constexpr int64_t frame_limit = 120;
+    auto probe_mail = std::make_shared<safe::mail_raw_t>();
+    auto packets = probe_mail->queue<packet_t>(mail::video_packets);
+
+    for (int64_t frame = 1; frame <= frame_limit; ++frame) {
+      if (encode_frame(frame, packets)) {
+        return {};
+      }
+      if (packets->peek()) {
+        return packets->pop();
+      }
+    }
+    BOOST_LOG(warning) << "Encoder probe produced no packet within "sv << frame_limit << " frames"sv;
+    return {};
+  }
+
+#ifdef SUNSHINE_TESTS
+  namespace testing {
+    packet_t run_encoder_probe(const std::function<int(int64_t, safe::mail_raw_t::queue_t<packet_t> &)> &encode_frame) {
+      return encode_probe_packet(encode_frame);
+    }
+  }  // namespace testing
+#endif
+
   int validate_config(std::shared_ptr<platf::display_t> disp, const encoder_t &encoder, const config_t &config) {
     auto encode_device = make_encode_device(*disp, encoder, config);
     if (!encode_device) {
@@ -2502,14 +2530,12 @@ namespace video {
 
     session->request_idr_frame();
 
-    auto packets = mail::man->queue<packet_t>(mail::video_packets);
-    while (!packets->peek()) {
-      if (encode(1, *session, packets, nullptr, {})) {
-        return -1;
-      }
+    auto packet = encode_probe_packet([&session](int64_t frame, auto &packets) {
+      return encode(frame, *session, packets, nullptr, {});
+    });
+    if (!packet) {
+      return -1;
     }
-
-    auto packet = packets->pop();
     if (!packet->is_idr()) {
       BOOST_LOG(error) << "First packet type is not an IDR frame"sv;
 
