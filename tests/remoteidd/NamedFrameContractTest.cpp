@@ -58,5 +58,19 @@ int main()
     assert(!NamedFrameFollows(reused, frame, L"Global\\"));
     reused.FrameId++;
     assert(NamedFrameFollows(reused, frame, L"Global\\"));
+    NamedTextureOpenRetry retry;
+    const auto resource = FrameTextureNameView(frame, L"Global\\");
+    const auto replacement = FrameTextureNameView(reused, L"Global\\");
+    assert(retry.Due(resource, 0));
+    retry.Failed(resource, 100);
+    assert(!retry.Due(resource, 100));
+    assert(!retry.Due(resource, 349));
+    assert(retry.Due(resource, 350));
+    assert(retry.Due(replacement, 101));
+    assert(retry.Due(resource, 99));
+    retry.Failed(resource, UINT64_MAX - 10);
+    assert(!retry.Due(resource, UINT64_MAX));
+    retry.Reset();
+    assert(retry.Due(resource, 100));
     std::cout << "Named frame contract passed\n";
 }

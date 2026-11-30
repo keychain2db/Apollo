@@ -110,6 +110,29 @@ namespace osms::ridd
         return IsNewNamedFrame(frame, consumed) ? NamedFrameAvailability::Fresh : NamedFrameAvailability::Idle;
     }
 
+    // Bound repeated unsuccessful texture opens without delaying a newly
+    // published resource name. Successful cached acquisitions do not use this.
+    class NamedTextureOpenRetry
+    {
+    public:
+        bool Due(std::string_view name, uint64_t now) const noexcept
+        {
+            return !m_failedSize || name != std::string_view(m_failedName, m_failedSize) || now < m_failedAt || now - m_failedAt >= 250;
+        }
+        void Failed(std::string_view name, uint64_t now) noexcept
+        {
+            if (name.empty() || name.size() > sizeof(m_failedName)) { Reset(); return; }
+            m_failedSize = name.size();
+            for (size_t i = 0; i < m_failedSize; ++i) m_failedName[i] = name[i];
+            m_failedAt = now;
+        }
+        void Reset() noexcept { m_failedSize = 0; m_failedAt = 0; }
+    private:
+        char m_failedName[kResourceNameCapacity]{};
+        size_t m_failedSize = 0;
+        uint64_t m_failedAt = 0;
+    };
+
     inline bool SameNamedTexture(const NamedFrameInfo& a, const NamedFrameInfo& b,
                                  std::wstring_view ns)
     {

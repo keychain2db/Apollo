@@ -50,6 +50,7 @@ namespace osms::ridd
         m_mutex.Reset(); m_texture.Reset(); m_textureName.clear();
         m_lastAcquiredFrame = 0;
         m_lastObserved = {};
+        m_openRetry.Reset();
         if (m_slot) { UnmapViewOfFile(m_slot); m_slot = nullptr; }
         if (m_map) { CloseHandle(m_map); m_map = nullptr; }
         if (m_ready) { CloseHandle(m_ready); m_ready = nullptr; }
@@ -88,12 +89,18 @@ namespace osms::ridd
         const auto name = FrameTextureNameView(frame, m_ns);
         if (name.empty()) return false;
         if (m_texture && name == std::string_view(m_textureName)) return true;
+        if (!m_openRetry.Due(name, GetTickCount64())) return false;
         m_mutex.Reset(); m_texture.Reset(); m_textureName.clear();
         ComPtr<ID3D11Texture2D> tex;
         ComPtr<IDXGIKeyedMutex> mutex;
         if (FAILED(m_device->OpenSharedResourceByName(std::wstring(name.begin(), name.end()).c_str(), DXGI_SHARED_RESOURCE_READ, IID_PPV_ARGS(&tex))) ||
-            FAILED(tex.As(&mutex))) return false;
-        m_texture = tex; m_mutex = mutex; m_textureName.assign(name.data(), name.size());
+            FAILED(tex.As(&mutex)))
+        {
+            m_openRetry.Failed(name, GetTickCount64());
+            return false;
+        }
+        m_textureName.assign(name.data(), name.size());
+        m_texture = tex; m_mutex = mutex; m_openRetry.Reset();
         return true;
     }
 
