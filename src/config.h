@@ -85,6 +85,7 @@ namespace config {
     } vaapi;
 
     std::string capture;
+    std::string remoteidd_channel;  // Explicit producer-provisioned v3 channel ID.
     std::string encoder;
     std::string adapter_name;
     std::string output_name;

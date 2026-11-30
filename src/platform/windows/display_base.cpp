@@ -468,6 +468,10 @@ namespace platf::dxgi {
 
     auto adapter_name = from_utf8(config::video.adapter_name);
     auto output_name = from_utf8(display_name);
+    const bool remoteidd = config::video.capture == "remoteidd";
+    if (remoteidd && (!config::video.external_display || output_name.empty() || adapter_name.empty())) {
+      return -1;
+    }
 
     adapter_t::pointer adapter_p;
     for (int tries = 0; tries < 2; ++tries) {
@@ -492,7 +496,7 @@ namespace platf::dxgi {
             continue;
           }
 
-          if (desc.AttachedToDesktop && test_dxgi_duplication(adapter_tmp, output_tmp, false)) {
+          if (desc.AttachedToDesktop && (remoteidd || test_dxgi_duplication(adapter_tmp, output_tmp, false))) {
             output = std::move(output_tmp);
 
             offset_x = desc.DesktopCoordinates.left;
@@ -994,6 +998,15 @@ namespace platf {
    * @param hwdevice_type enables possible use of hardware encoder
    */
   std::shared_ptr<display_t> display(mem_type_e hwdevice_type, const std::string &display_name, const video::config_t &config) {
+    if (config::video.capture == "remoteidd") {
+#ifdef APOLLO_REMOTEIDD
+      if (config::video.external_display && hwdevice_type == mem_type_e::dxgi) {
+        auto disp = std::make_shared<dxgi::display_remoteidd_vram_t>();
+        if (!disp->init(config, display_name)) return disp;
+      }
+#endif
+      return nullptr;
+    }
     if (config::video.capture == "ddx" || config::video.capture.empty()) {
       if (hwdevice_type == mem_type_e::dxgi) {
         auto disp = std::make_shared<dxgi::display_ddup_vram_t>();
@@ -1030,7 +1043,17 @@ namespace platf {
     return nullptr;
   }
 
-  std::vector<std::string> display_names(mem_type_e) {
+  std::vector<std::string> display_names(mem_type_e hwdevice_type) {
+    if (config::video.capture == "remoteidd") {
+#ifdef APOLLO_REMOTEIDD
+      if (hwdevice_type == mem_type_e::dxgi && config::video.external_display &&
+          !config::video.output_name.empty() && !config::video.adapter_name.empty() &&
+          osms::ridd::ValidChannelId(config::video.remoteidd_channel)) {
+        return {config::video.output_name};
+      }
+#endif
+      return {};
+    }
     std::vector<std::string> display_names;
 
     HRESULT status;

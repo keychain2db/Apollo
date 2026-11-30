@@ -494,6 +494,7 @@ namespace config {
     },  // vaapi
 
     {},  // capture
+    {},  // remoteidd_channel
     {},  // encoder
     {},  // adapter_name
     {},  // output_name
@@ -1180,6 +1181,7 @@ namespace config {
     bool_f(vars, "vaapi_strict_rc_buffer", video.vaapi.strict_rc_buffer);
 
     string_f(vars, "capture", video.capture);
+    string_f(vars, "remoteidd_channel", video.remoteidd_channel);
     string_f(vars, "encoder", video.encoder);
     string_f(vars, "adapter_name", video.adapter_name);
     string_f(vars, "output_name", video.output_name);

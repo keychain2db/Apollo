@@ -1,0 +1,38 @@
+#include "../../src/platform/windows/remoteidd/NamedFrameContract.h"
+#include <cassert>
+#include <algorithm>
+#include <cstring>
+#include <iostream>
+
+using namespace osms::ridd;
+int main()
+{
+    const std::string id = "0123456789abcdef0123456789abcdef";
+    assert(ValidChannelId(id));
+    assert(!ValidChannelId(std::string(32, '0')));
+    assert(!ValidChannelId(std::string(32, 'A')));
+    assert(!ValidChannelId(id + "x"));
+    assert(!ValidChannelId(std::string(31, 'a') + '\0'));
+    assert(ChannelObjectName(L"Global\\", id, false) != ChannelObjectName(L"Global\\", id, true));
+    assert(ChannelObjectName(L"Global\\", id, true) != ChannelObjectName(L"Local\\", id, true));
+    assert(ChannelObjectName(L"Other\\", id, false).empty());
+    NamedFrameInfo frame{};
+    frame.FrameId = frame.QpcPresent = 1;
+    frame.Width = 1920; frame.Height = 1080; frame.RefreshNumer = 60; frame.RefreshDenom = 1; frame.DxgiFormat = 87;
+    const auto name = MakeTextureName(L"Global\\", TextureNonce{});
+    std::transform(name.begin(), name.end(), frame.TextureName, [](wchar_t c) { return static_cast<char>(c); });
+    assert(ValidNamedFrame(frame, L"Global\\"));
+    assert(!ValidNamedFrame(frame, L"Local\\"));
+    auto copy = frame;
+    assert(SameNamedTexture(frame, copy, L"Global\\"));
+    copy.TextureName[name.size() - 1] = '1';
+    assert(!SameNamedTexture(frame, copy, L"Global\\"));
+    copy = frame; copy.Reserved = 1; assert(!ValidNamedFrame(copy, L"Global\\"));
+    copy = frame; copy.FrameId = 0; assert(!ValidNamedFrame(copy, L"Global\\"));
+    copy = frame; copy.DxgiFormat = 0; assert(!ValidNamedFrame(copy, L"Global\\"));
+    copy = frame; copy.Width = UINT32_MAX; assert(!ValidNamedFrame(copy, L"Global\\"));
+    copy = frame; copy.RefreshDenom = 0; assert(!ValidNamedFrame(copy, L"Global\\"));
+    copy = frame; copy.RefreshNumer = UINT32_MAX; assert(!ValidNamedFrame(copy, L"Global\\"));
+    copy = frame; std::memset(copy.TextureName, 'a', sizeof(copy.TextureName)); assert(!ValidNamedFrame(copy, L"Global\\"));
+    std::cout << "Named frame contract passed\n";
+}

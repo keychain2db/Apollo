@@ -4,6 +4,7 @@
  */
 // standard includes
 #include <cmath>
+#include <algorithm>
 
 // platform includes
 #include <d3dcompiler.h>
@@ -1710,6 +1711,64 @@ namespace platf::dxgi {
 
     return 0;
   }
+
+#ifdef APOLLO_REMOTEIDD
+  int display_remoteidd_vram_t::init(const ::video::config_t &config, const std::string &display_name) {
+    DWORD session_id = 0;
+    if (!osms::ridd::ValidChannelId(config::video.remoteidd_channel) ||
+        !ProcessIdToSessionId(GetCurrentProcessId(), &session_id) || !session_id ||
+        display_base_t::init(config, display_name) || display_rotation != DXGI_MODE_ROTATION_IDENTITY) {
+      return -1;
+    }
+    Microsoft::WRL::ComPtr<ID3D11Device> capture_device(device.get());
+    consumer = std::make_unique<osms::ridd::NamedFrameConsumer>(capture_device, session_id, config::video.remoteidd_channel);
+    if (!consumer->Open() || consumer->WaitFrame(1500) != osms::ridd::NamedFrameConsumer::Wait::Frame) return -1;
+    texture2d_t texture;
+    osms::ridd::NamedFrameInfo info {};
+    if (!consumer->Acquire(0, &texture, &info)) return -1;
+    auto release = util::fail_guard([&]() { consumer->Release(); });
+    D3D11_TEXTURE2D_DESC desc {};
+    texture->GetDesc(&desc);
+    // SDR only until HDR metadata and color space can be authenticated per monitor.
+    if (desc.Width != width_before_rotation || desc.Height != height_before_rotation ||
+        desc.Format != DXGI_FORMAT_B8G8R8A8_UNORM || !info.RefreshNumer || !info.RefreshDenom ||
+        info.RefreshNumer / static_cast<double>(info.RefreshDenom) < 1.0 ||
+        info.RefreshNumer / static_cast<double>(info.RefreshDenom) > 1000.0 || client_frame_rate <= 0) return -1;
+    capture_format = desc.Format;
+    display_refresh_rate = {info.RefreshNumer, info.RefreshDenom};
+    display_refresh_rate_rounded = std::lround(info.RefreshNumer / static_cast<double>(info.RefreshDenom));
+    return 0;
+  }
+
+  capture_e display_remoteidd_vram_t::snapshot(const pull_free_image_cb_t &pull_free_image_cb,
+      std::shared_ptr<platf::img_t> &img_out, std::chrono::milliseconds timeout, bool) {
+    const auto wait = consumer->WaitFrame(static_cast<DWORD>(std::clamp<int64_t>(timeout.count(), 0, 1000)));
+    if (wait == osms::ridd::NamedFrameConsumer::Wait::Timeout) return capture_e::timeout;
+    if (wait != osms::ridd::NamedFrameConsumer::Wait::Frame) return capture_e::reinit;
+    std::shared_ptr<platf::img_t> img;
+    if (!pull_free_image_cb(img)) return capture_e::interrupted;
+    auto d3d_img = std::static_pointer_cast<img_d3d_t>(img);
+    if (complete_img(d3d_img.get(), false)) return capture_e::error;
+    texture_lock_helper destination(d3d_img->capture_mutex.get());
+    if (!destination.lock()) return capture_e::error;
+    texture2d_t texture;
+    osms::ridd::NamedFrameInfo info {};
+    if (!consumer->Acquire(0, &texture, &info)) return capture_e::timeout;
+    auto release = util::fail_guard([&]() { consumer->Release(); });
+    D3D11_TEXTURE2D_DESC desc {};
+    texture->GetDesc(&desc);
+    if (desc.Width != width_before_rotation || desc.Height != height_before_rotation ||
+        desc.Format != capture_format || info.RefreshNumer != display_refresh_rate.Numerator ||
+        info.RefreshDenom != display_refresh_rate.Denominator) return capture_e::reinit;
+    if (last_frame == info.FrameId) return capture_e::timeout;
+    last_frame = info.FrameId;
+    device_ctx->CopyResource(d3d_img->capture_texture.get(), texture.get());
+    d3d_img->blank = false;
+    img->frame_timestamp = std::chrono::steady_clock::now() - qpc_time_difference(qpc_counter(), info.QpcPresent);
+    img_out = std::move(img);
+    return capture_e::ok;
+  }
+#endif
 
   std::shared_ptr<platf::img_t> display_vram_t::alloc_img() {
     auto img = std::make_shared<img_d3d_t>();
