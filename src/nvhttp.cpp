@@ -471,7 +471,8 @@ namespace nvhttp {
   }
 
   void remove_session(const pair_session_t &sess) {
-    map_id_sess.erase(sess.client.uniqueID);
+    const auto id = sess.client.uniqueID;
+    map_id_sess.erase(id);
   }
 
   void fail_pair(pair_session_t &sess, pt::ptree &tree, const std::string status_msg) {
@@ -635,9 +636,6 @@ namespace nvhttp {
       named_cert_p->enable_legacy_ordering = true;
       named_cert_p->allow_client_commands = true;
       named_cert_p->always_use_virtual_display = false;
-
-      auto it = map_id_sess.find(client.uniqueID);
-      map_id_sess.erase(it);
 
       add_authorized_client(named_cert_p);
     } else {

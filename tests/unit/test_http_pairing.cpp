@@ -3,9 +3,14 @@
  * @brief Test src/nvhttp.cpp HTTP pairing process
  */
 
-#include "../tests_common.h"
+#include <filesystem>
+#include <fstream>
 
+#include "../tests_common.h"
+#include <src/config.h>
+#include <src/httpcommon.h>
 #include <src/nvhttp.h>
+#include <src/uuid.h>
 
 using namespace nvhttp;
 
@@ -81,6 +86,28 @@ struct PairingTest: testing::TestWithParam<std::tuple<pairing_input, pairing_out
 TEST_P(PairingTest, Run) {
   auto [input, expected] = GetParam();
 
+  const auto directory = std::filesystem::temp_directory_path() / ("apollo-pair-" + uuid_util::uuid_t::generate().string());
+  ASSERT_TRUE(std::filesystem::create_directory(directory));
+  const auto state_path = directory / "state.json";
+  const auto original_state = config::nvhttp.file_state;
+  const bool fresh_state = config::sunshine.flags[config::flag::FRESH_STATE];
+  const auto original_id = http::unique_id;
+  const auto original_uuid = http::uuid;
+  config::nvhttp.file_state = state_path.string();
+  config::sunshine.flags[config::flag::FRESH_STATE] = false;
+  http::uuid = uuid_util::uuid_t::generate();
+  http::unique_id = http::uuid.string();
+  auto cleanup = util::fail_guard([&]() {
+    erase_all_clients();
+    config::nvhttp.file_state = original_state;
+    config::sunshine.flags[config::flag::FRESH_STATE] = fresh_state;
+    http::unique_id = original_id;
+    http::uuid = original_uuid;
+    std::error_code ec;
+    std::filesystem::remove(state_path, ec);
+    std::filesystem::remove(directory, ec);
+  });
+
   boost::property_tree::ptree tree;
 
   setup(PRIVATE_KEY, PUBLIC_CERT);
@@ -109,22 +136,19 @@ TEST_P(PairingTest, Run) {
 
   // phase 4
   auto input_client_cert = input.session->client.cert;  // Will be moved
-  auto add_cert = std::make_shared<safe::queue_t<crypto::x509_t>>(30);
-  clientpairingsecret(*input.session, add_cert, tree, input.client_pairing_secret);
+  clientpairingsecret(*input.session, tree, input.client_pairing_secret);
   ASSERT_EQ(tree.get<int>("root.paired") == 1, expected.phase_4_success);
 
-  // Check that we actually added the input client certificate to `add_cert`
   if (expected.phase_4_success) {
-    ASSERT_EQ(add_cert->peek(), true);
-    auto cert = add_cert->pop();
-    char added_subject_name[256];
-    X509_NAME_oneline(X509_get_subject_name(cert.get()), added_subject_name, sizeof(added_subject_name));
-
-    auto input_cert = crypto::x509(input_client_cert);
-    char original_suject_name[256];
-    X509_NAME_oneline(X509_get_subject_name(input_cert.get()), original_suject_name, sizeof(original_suject_name));
-
-    ASSERT_EQ(std::string(added_subject_name), std::string(original_suject_name));
+    std::ifstream state_file(state_path);
+    ASSERT_TRUE(state_file);
+    auto state = nlohmann::json::parse(state_file);
+    const auto &clients = state.at("root").at("named_devices");
+    ASSERT_EQ(clients.size(), 1);
+    const auto &client = clients.at(0);
+    EXPECT_EQ(client.at("cert").get<std::string>(), input_client_cert);
+  } else {
+    EXPECT_FALSE(std::filesystem::exists(state_path));
   }
 }
 
@@ -252,8 +276,7 @@ TEST(PairingTest, OutOfOrderCalls) {
   serverchallengeresp(sess, tree, "test");
   ASSERT_FALSE(tree.get<int>("root.paired") == 1);
 
-  auto add_cert = std::make_shared<safe::queue_t<crypto::x509_t>>(30);
-  clientpairingsecret(sess, add_cert, tree, "test");
+  clientpairingsecret(sess, tree, "test");
   ASSERT_FALSE(tree.get<int>("root.paired") == 1);
 
   // This should work, it's the first time we call it
