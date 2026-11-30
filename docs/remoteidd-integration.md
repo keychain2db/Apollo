@@ -48,15 +48,23 @@ EnumDisplayDevicesW (EDD_GET_DEVICE_INTERFACE_NAME), opens those interfaces with
 SetupAPI and compares the monitor devnode's ContainerId against the authenticated
 per-arrival GUID. Duplicate containers, cloned sources, missing interface metadata,
 mirroring and incomplete enumeration are rejected. A successful CCD query with a
-missing or ambiguous target does not trigger the alternative. No console query or
+missing or ambiguous target does not trigger the alternative. Even a successful CCD
+lookup must resolve the target device interface and verify its per-arrival container,
+so reused target identifiers do not identify a new monitor. No console query or
 friendly-name fallback is permitted. Whether RemoteIdd exposes the exact container
 property and an attached DXGI output inside RDP remains unverified; failure is expected
 if Windows does not expose these interfaces. Neither alternative changes the logon ACL
-or capture grant requirements.
+or capture grant requirements. During capture Apollo rechecks the admitted source,
+attachment, rotation and desktop geometry at a nominal 250 ms polling cadence,
+including after idle-frame waits. Failure requests capture reinitialization. This
+is not an instantaneous input fence: frame waits, Windows query time and downstream
+input processing can delay detection. Measure query overhead and reinitialization
+behavior on real Windows before changing the cadence or enabling production use.
 
 See Microsoft documentation:
 - https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-querydisplayconfig
 - https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-displayconfiggetdeviceinfo
+- https://learn.microsoft.com/windows/win32/api/wingdi/ns-wingdi-displayconfig_target_device_name
 - https://learn.microsoft.com/windows-hardware/drivers/ddi/iddcx/ns-iddcx-idarg_out_monitorarrival
 - https://learn.microsoft.com/windows-hardware/drivers/ddi/iddcx/ns-iddcx-idarg_in_setswapchain
 - https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-enumdisplaydevicesw
