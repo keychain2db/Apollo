@@ -77,7 +77,10 @@ namespace audio {
   using packet_t = std::pair<void *, buffer_t>;
   using audio_ctx_ref_t = safe::shared_t<audio_ctx_t>::ptr_t;
 
-  void capture(safe::mail_t mail, config_t config, void *channel_data);
+  // A non-null output belongs to the calling transport and is retained for capture.
+  // Omit it for the existing GameStream broadcast path.
+  void capture(safe::mail_t mail, config_t config, void *channel_data,
+               safe::mail_raw_t::queue_t<packet_t> output = {});
 
   /**
    * @brief Get the reference to the audio context.

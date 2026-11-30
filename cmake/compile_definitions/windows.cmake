@@ -72,6 +72,14 @@ set(PLATFORM_TARGET_FILES
         "${CMAKE_SOURCE_DIR}/third-party/ViGEmClient/include/ViGEm/km/BusShared.h"
         ${NVPREFS_FILES})
 
+# Experimental integration with an externally managed RemoteIdd session.
+option(APOLLO_REMOTEIDD "Build the experimental RemoteIdd GPU capture adapter" OFF)
+if(APOLLO_REMOTEIDD)
+    list(APPEND PLATFORM_TARGET_FILES "${CMAKE_SOURCE_DIR}/src/platform/windows/remoteidd/NamedFrameConsumer.cpp")
+    list(APPEND SUNSHINE_DEFINITIONS APOLLO_REMOTEIDD)
+    list(APPEND PLATFORM_LIBRARIES advapi32)
+endif()
+
 set(OPENSSL_LIBRARIES
         libssl.a
         libcrypto.a)

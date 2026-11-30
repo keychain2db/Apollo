@@ -16,6 +16,7 @@ struct AudioTest: PlatformTestSuite, testing::WithParamInterface<std::tuple<std:
 
   config_t m_config;
   safe::mail_t m_mail;
+  void TestEncodePath(bool dedicated);
 };
 
 constexpr std::bitset<config_t::MAX_FLAGS> config_flags(const int flag = -1) {
@@ -40,29 +41,118 @@ INSTANTIATE_TEST_SUITE_P(
   }
 );
 
-TEST_P(AudioTest, TestEncode) {
+void AudioTest::TestEncodePath(bool dedicated) {
+  // Hold the selected queue for the entire capture, including startup and stop.
+  const auto gamestream = mail::man->queue<packet_t>(mail::audio_packets);
+  const auto output = dedicated ? m_mail->queue<packet_t>(mail::audio_packets) : gamestream;
+  const auto shutdown = m_mail->event<bool>(mail::shutdown);
+  std::atomic<unsigned> packets_seen {0};
   std::thread timer([&] {
-    // Terminate the audio capture after 100 ms
-    std::this_thread::sleep_for(100ms);
-    const auto shutdown_event = m_mail->event<bool>(mail::shutdown);
-    const auto audio_packets = m_mail->queue<packet_t>(mail::audio_packets);
-    shutdown_event->raise(true);
-    audio_packets->stop();
+    // Bound the time spent waiting for actual audio capture.
+    const auto deadline = std::chrono::steady_clock::now() + 2s;
+    while (packets_seen.load() == 0 && std::chrono::steady_clock::now() < deadline) {
+      std::this_thread::sleep_for(10ms);
+    }
+    shutdown->raise(true);
+    output->stop();
   });
   std::thread capture([&] {
-    const auto packets = m_mail->queue<packet_t>(mail::audio_packets);
-    const auto shutdown_event = m_mail->event<bool>(mail::shutdown);
-    while (const auto packet = packets->pop()) {
-      if (shutdown_event->peek()) {
-        break;
-      }
-      if (auto packet_data = packet->second; packet_data.size() == 0) {
-        FAIL() << "Empty packet data";
+    while (const auto packet = output->pop()) {
+      if (packet->second.size() == 0) {
+        ADD_FAILURE() << "Empty packet data";
+      } else {
+        ++packets_seen;
       }
     }
   });
-  audio::capture(m_mail, m_config, nullptr);
-
+  if (dedicated) {
+    audio::capture(m_mail, m_config, nullptr, output);
+  } else {
+    audio::capture(m_mail, m_config, nullptr);
+  }
   timer.join();
   capture.join();
+  EXPECT_GT(packets_seen.load(), 0u);
+  if (dedicated) {
+    EXPECT_TRUE(gamestream->running());
+    EXPECT_FALSE(gamestream->peek());
+  }
+}
+
+TEST_P(AudioTest, TestEncode) {
+  TestEncodePath(false);
+}
+
+TEST_P(AudioTest, TestEncodeDedicatedQueue) {
+  TestEncodePath(true);
+}
+
+// Exercise the existing encoder worker directly without opening a microphone.
+namespace audio {
+  void encodeThread(std::shared_ptr<safe::queue_t<std::vector<float>>> samples,
+                    config_t config, void *channel_data,
+                    safe::mail_raw_t::queue_t<packet_t> output);
+}
+
+TEST(AudioEncoder, FailedInitializationRetiresOnlyLocalSamples) {
+  auto mailbox = std::make_shared<safe::mail_raw_t>();
+  auto output = mailbox->queue<packet_t>("audio-test-output");
+  auto samples = std::make_shared<safe::queue_t<std::vector<float>>>();
+  config_t config {};
+  config.packetDuration = 5;
+  config.channels = 2;
+  config.flags.set(config_t::CUSTOM_SURROUND_PARAMS);
+  // Zero streams is invalid for Opus. No capture device is required.
+  config.customStreamParams = {2, 0, 0, {0, 1}};
+  encodeThread(samples, config, nullptr, output);
+  EXPECT_FALSE(samples->running());
+  EXPECT_TRUE(output->running());
+  EXPECT_FALSE(output->peek());
+}
+
+TEST(AudioEncoder, RetiredOutputStopsLocalSamples) {
+  auto mailbox = std::make_shared<safe::mail_raw_t>();
+  auto output = mailbox->queue<packet_t>("audio-test-output");
+  auto samples = std::make_shared<safe::queue_t<std::vector<float>>>();
+  config_t config {};
+  config.packetDuration = 5;
+  config.channels = 2;
+  samples->raise(std::vector<float>(480));
+  output->stop();
+  encodeThread(samples, config, nullptr, output);
+  EXPECT_FALSE(samples->running());
+  EXPECT_FALSE(output->running());
+}
+
+TEST(AudioEncoder, EncodeFailureLeavesNativeOutputRunning) {
+  auto output = mail::man->queue<packet_t>(mail::audio_packets);
+  auto samples = std::make_shared<safe::queue_t<std::vector<float>>>();
+  config_t config {};
+  // Opus does not support 1 ms frames. Provide sufficient sample storage.
+  config.packetDuration = 1;
+  config.channels = 2;
+  samples->raise(std::vector<float>(96));
+  encodeThread(samples, config, nullptr, {});
+  EXPECT_FALSE(samples->running());
+  EXPECT_TRUE(output->running());
+  EXPECT_FALSE(output->peek());
+}
+
+TEST(AudioEncoder, NormalProducerRetirementLeavesOutputRunning) {
+  auto mailbox = std::make_shared<safe::mail_raw_t>();
+  auto output = mailbox->queue<packet_t>("audio-test-output");
+  auto samples = std::make_shared<safe::queue_t<std::vector<float>>>();
+  config_t config {};
+  config.packetDuration = 5;
+  config.channels = 2;
+  samples->raise(std::vector<float>(480));
+  std::thread worker {encodeThread, samples, config, nullptr, output};
+  auto packet = output->pop(2s);
+  samples->stop();
+  worker.join();
+  EXPECT_TRUE(packet);
+  if (packet) {
+    EXPECT_GT(packet->second.size(), 0u);
+  }
+  EXPECT_TRUE(output->running());
 }

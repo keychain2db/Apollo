@@ -21,6 +21,7 @@ namespace config {
 
   struct video_t {
     bool headless_mode;
+    bool external_display;  // Display topology is owned by an external session manager.
     bool limit_framerate;
     bool double_refreshrate;
     // ffmpeg params
@@ -84,6 +85,8 @@ namespace config {
     } vaapi;
 
     std::string capture;
+    std::string remoteidd_channel;  // Explicit producer-provisioned v3 channel ID.
+    std::string remoteidd_display_binding;  // Launch-scoped OS target and render adapter.
     std::string encoder;
     std::string adapter_name;
     std::string output_name;
@@ -259,6 +262,7 @@ namespace config {
   struct sunshine_t {
     bool hide_tray_controls;
     bool enable_pairing;
+    bool restrict_new_clients;  // Interactive streaming only; no remote commands or data transfer by default.
     bool enable_discovery;
     bool envvar_compatibility_mode;
     std::string locale;

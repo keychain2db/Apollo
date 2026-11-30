@@ -91,16 +91,19 @@ TEST_P(PairingTest, Run) {
   const auto state_path = directory / "state.json";
   const auto original_state = config::nvhttp.file_state;
   const bool fresh_state = config::sunshine.flags[config::flag::FRESH_STATE];
+  const bool restrict_new_clients = config::sunshine.restrict_new_clients;
   const auto original_id = http::unique_id;
   const auto original_uuid = http::uuid;
   config::nvhttp.file_state = state_path.string();
   config::sunshine.flags[config::flag::FRESH_STATE] = false;
+  config::sunshine.restrict_new_clients = true;
   http::uuid = uuid_util::uuid_t::generate();
   http::unique_id = http::uuid.string();
   auto cleanup = util::fail_guard([&]() {
     erase_all_clients();
     config::nvhttp.file_state = original_state;
     config::sunshine.flags[config::flag::FRESH_STATE] = fresh_state;
+    config::sunshine.restrict_new_clients = restrict_new_clients;
     http::unique_id = original_id;
     http::uuid = original_uuid;
     std::error_code ec;
@@ -147,6 +150,9 @@ TEST_P(PairingTest, Run) {
     ASSERT_EQ(clients.size(), 1);
     const auto &client = clients.at(0);
     EXPECT_EQ(client.at("cert").get<std::string>(), input_client_cert);
+    EXPECT_FALSE(client.at("allow_client_commands").get<bool>());
+    EXPECT_EQ(client.at("perm").get<uint32_t>(), static_cast<uint32_t>(crypto::PERM::_all_inputs) |
+                                                 static_cast<uint32_t>(crypto::PERM::_all_actions));
   } else {
     EXPECT_FALSE(std::filesystem::exists(state_path));
   }

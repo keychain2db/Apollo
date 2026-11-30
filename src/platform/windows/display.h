@@ -18,6 +18,9 @@
 #include "src/platform/common.h"
 #include "src/utility.h"
 #include "src/video.h"
+#ifdef APOLLO_REMOTEIDD
+  #include "remoteidd/NamedFrameConsumer.h"
+#endif
 
 namespace platf::dxgi {
   extern const char *format_str[];
@@ -384,4 +387,20 @@ namespace platf::dxgi {
     capture_e snapshot(const pull_free_image_cb_t &pull_free_image_cb, std::shared_ptr<platf::img_t> &img_out, std::chrono::milliseconds timeout, bool cursor_visible) override;
     capture_e release_snapshot() override;
   };
+#ifdef APOLLO_REMOTEIDD
+  // Experimental v3 transport. Explicit output binding, no software or desktop fallback.
+  class display_remoteidd_vram_t: public display_vram_t {
+    std::unique_ptr<osms::ridd::NamedFrameConsumer> consumer;
+    uint64_t last_frame = 0;
+    std::chrono::steady_clock::time_point next_binding_check {};
+    bool validate_binding();
+
+  public:
+    int init(const ::video::config_t &config, const std::string &display_name);
+    capture_e snapshot(const pull_free_image_cb_t &, std::shared_ptr<platf::img_t> &, std::chrono::milliseconds, bool) override;
+    capture_e release_snapshot() override { return capture_e::ok; }
+    bool is_hdr() override { return false; }
+    bool get_hdr_metadata(SS_HDR_METADATA &) override { return false; }
+  };
+#endif
 }  // namespace platf::dxgi
