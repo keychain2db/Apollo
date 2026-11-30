@@ -75,3 +75,20 @@ Qualification requires real Windows tests for admission, protected resource acce
 active target resolution, separate render/output adapter selection, monitor hotplug,
 rotation rejection, display and input coordinates, AMD encoding, and streaming.
 No production-readiness claim follows from the portable contracts alone.
+
+## Portable contract tests
+
+The two existing RemoteIdd contract programs can be configured independently of
+the Apollo runtime and its third-party dependencies. From the repository root:
+
+```sh
+cmake -S tests/remoteidd -B build/remoteidd-contracts -DCMAKE_BUILD_TYPE=Release
+cmake --build build/remoteidd-contracts --config Release
+ctest --test-dir build/remoteidd-contracts -C Release --output-on-failure
+```
+
+Use CMake 3.20 or newer for these commands and a C++17 compiler. The same
+targets are registered in the full Apollo test build. Assertions are required
+even in Release builds, and each test has a 30-second CTest timeout. These
+programs do not build or install a driver, access a real display or establish a
+streaming session.

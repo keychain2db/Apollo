@@ -1,4 +1,7 @@
 #include "../../src/platform/windows/remoteidd/DisplayBinding.h"
+#ifdef NDEBUG
+#error "RemoteIdd contract tests require assertions"
+#endif
 #include <cassert>
 #include <iostream>
 using namespace osms::ridd;

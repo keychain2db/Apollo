@@ -1,4 +1,7 @@
 #include "../../src/platform/windows/remoteidd/NamedFrameContract.h"
+#ifdef NDEBUG
+#error "RemoteIdd contract tests require assertions"
+#endif
 #include <cassert>
 #include <algorithm>
 #include <cstring>

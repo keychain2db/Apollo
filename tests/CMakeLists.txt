@@ -55,17 +55,7 @@ file(GLOB_RECURSE TEST_SOURCES CONFIGURE_DEPENDS
 # The RemoteIdd contract programs have their own main() and no Apollo runtime
 # dependency. Do not include them in the aggregate GoogleTest executable.
 list(FILTER TEST_SOURCES EXCLUDE REGEX "/remoteidd/")
-foreach(contract NamedFrameContractTest DisplayBindingTest)
-    add_executable(${contract} "${CMAKE_CURRENT_SOURCE_DIR}/remoteidd/${contract}.cpp")
-    set_target_properties(${contract} PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
-    # The standalone contracts use assert; retain checks in release builds too.
-    if(MSVC)
-        target_compile_options(${contract} PRIVATE /UNDEBUG)
-    else()
-        target_compile_options(${contract} PRIVATE -UNDEBUG)
-    endif()
-    add_test(NAME ${contract} COMMAND ${contract})
-endforeach()
+add_subdirectory(remoteidd)
 
 set(SUNSHINE_SOURCES
         ${SUNSHINE_TARGET_FILES})
