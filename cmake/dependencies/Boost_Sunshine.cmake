@@ -57,15 +57,11 @@ if(NOT Boost_FOUND)
     set(BOOST_URL "https://github.com/boostorg/boost/releases/download/boost-${BOOST_VERSION}/boost-${BOOST_VERSION}-cmake.tar.xz")  # cmake-lint: disable=C0301
     set(BOOST_HASH "SHA256=67acec02d0d118b5de9eb441f5fb707b3a1cdd884be00ca24b9a73c995511f74")
     find_package(Git REQUIRED)
-    set(BOOST_PATCH_COMMAND "${GIT_EXECUTABLE}" apply
-        "${CMAKE_CURRENT_LIST_DIR}/boost-1.89-locale-source-group.patch")
-
     if(CMAKE_VERSION VERSION_LESS "3.24.0")
         FetchContent_Declare(
                 Boost
                 URL ${BOOST_URL}
                 URL_HASH ${BOOST_HASH}
-                PATCH_COMMAND ${BOOST_PATCH_COMMAND}
         )
     elseif(APPLE AND CMAKE_VERSION VERSION_GREATER_EQUAL "3.25.0")
         # add SYSTEM to FetchContent_Declare, this fails on debian bookworm
@@ -73,7 +69,6 @@ if(NOT Boost_FOUND)
                 Boost
                 URL ${BOOST_URL}
                 URL_HASH ${BOOST_HASH}
-                PATCH_COMMAND ${BOOST_PATCH_COMMAND}
                 SYSTEM  # requires CMake 3.25+
                 OVERRIDE_FIND_PACKAGE  # requires CMake 3.24+, but we have a macro to handle it for other versions
         )
@@ -82,9 +77,39 @@ if(NOT Boost_FOUND)
                 Boost
                 URL ${BOOST_URL}
                 URL_HASH ${BOOST_HASH}
-                PATCH_COMMAND ${BOOST_PATCH_COMMAND}
                 OVERRIDE_FIND_PACKAGE  # requires CMake 3.24+, but we have a macro to handle it for other versions
         )
+    endif()
+
+    # Populate first so the pinned Boost.Locale source fix is applied before its CMake files are included.
+    cmake_policy(PUSH)
+    if(POLICY CMP0169)
+        cmake_policy(SET CMP0169 OLD)
+    endif()
+    FetchContent_GetProperties(Boost)
+    if(NOT boost_POPULATED)
+        FetchContent_Populate(Boost)
+    endif()
+    cmake_policy(POP)
+
+    set(BOOST_LOCALE_CMAKE "${boost_SOURCE_DIR}/libs/locale/CMakeLists.txt")
+    file(READ "${BOOST_LOCALE_CMAKE}" BOOST_LOCALE_CMAKE_CONTENT)
+    set(BOOST_LOCALE_FILTER "list(FILTER sources_inc EXCLUDE REGEX \"locale[.]hpp$\")")
+    string(FIND "${BOOST_LOCALE_CMAKE_CONTENT}" "${BOOST_LOCALE_FILTER}" BOOST_LOCALE_FILTER_OFFSET)
+    if(BOOST_LOCALE_FILTER_OFFSET EQUAL -1)
+        set(BOOST_LOCALE_SOURCE_FILTER "list(FILTER sources_inc EXCLUDE REGEX \"^src/\")")
+        string(FIND "${BOOST_LOCALE_CMAKE_CONTENT}" "${BOOST_LOCALE_SOURCE_FILTER}" BOOST_LOCALE_SOURCE_FILTER_OFFSET)
+        if(BOOST_LOCALE_SOURCE_FILTER_OFFSET EQUAL -1)
+            message(FATAL_ERROR "Pinned Boost.Locale source list has an unexpected structure.")
+        endif()
+        string(REPLACE "${BOOST_LOCALE_SOURCE_FILTER}"
+                "${BOOST_LOCALE_SOURCE_FILTER}\n${BOOST_LOCALE_FILTER}"
+                BOOST_LOCALE_CMAKE_CONTENT "${BOOST_LOCALE_CMAKE_CONTENT}")
+        string(FIND "${BOOST_LOCALE_CMAKE_CONTENT}" "${BOOST_LOCALE_FILTER}" BOOST_LOCALE_FILTER_OFFSET)
+        if(BOOST_LOCALE_FILTER_OFFSET EQUAL -1)
+            message(FATAL_ERROR "Failed to prepare the pinned Boost.Locale source-group filter.")
+        endif()
+        file(WRITE "${BOOST_LOCALE_CMAKE}" "${BOOST_LOCALE_CMAKE_CONTENT}")
     endif()
 
     FetchContent_MakeAvailable(Boost)
