@@ -341,8 +341,6 @@ namespace video {
       device = std::move(other.device);
       avcodec_ctx = std::move(other.avcodec_ctx);
       replacements = std::move(other.replacements);
-      sps = std::move(other.sps);
-      vps = std::move(other.vps);
 
       inject = other.inject;
 
@@ -380,10 +378,7 @@ namespace video {
     avcodec_ctx_t avcodec_ctx;
     std::unique_ptr<platf::avcodec_encode_device_t> device;
 
-    std::vector<packet_raw_t::replace_t> replacements;
-
-    cbs::nal_t sps;
-    cbs::nal_t vps;
+    std::shared_ptr<const packet_raw_t::replacements_t> replacements;
 
     // inject sps/vps data into idr pictures
     int inject;
@@ -1410,9 +1405,6 @@ namespace video {
 
     auto &ctx = session.avcodec_ctx;
 
-    auto &sps = session.sps;
-    auto &vps = session.vps;
-
     // send the frame to the encoder
     auto ret = avcodec_send_frame(ctx.get(), frame);
     if (ret < 0) {
@@ -1442,35 +1434,31 @@ namespace video {
       }
 
       if (session.inject) {
-        if (session.inject == 1) {
-          auto h264 = cbs::make_sps_h264(ctx.get(), av_packet);
-
-          sps = std::move(h264.sps);
-        } else {
-          auto hevc = cbs::make_sps_hevc(ctx.get(), av_packet);
-
-          sps = std::move(hevc.sps);
-          vps = std::move(hevc.vps);
-
-          session.replacements.emplace_back(
-            std::string_view((char *) std::begin(vps.old), vps.old.size()),
-            std::string_view((char *) std::begin(vps._new), vps._new.size())
+        auto replacements = std::make_shared<packet_raw_t::replacements_t>();
+        const auto add_replacement = [&](const cbs::nal_t &nal) {
+          replacements->emplace_back(
+            std::string_view(reinterpret_cast<const char *>(std::begin(nal.old)), nal.old.size()),
+            std::string_view(reinterpret_cast<const char *>(std::begin(nal._new)), nal._new.size())
           );
+        };
+        if (session.inject == 1) {
+          const auto h264 = cbs::make_sps_h264(ctx.get(), av_packet);
+          add_replacement(h264.sps);
+        } else {
+          const auto hevc = cbs::make_sps_hevc(ctx.get(), av_packet);
+          add_replacement(hevc.vps);
+          add_replacement(hevc.sps);
         }
 
+        session.replacements = std::move(replacements);
         session.inject = 0;
-
-        session.replacements.emplace_back(
-          std::string_view((char *) std::begin(sps.old), sps.old.size()),
-          std::string_view((char *) std::begin(sps._new), sps._new.size())
-        );
       }
 
       if (av_packet && av_packet->pts == frame_nr) {
         packet->frame_timestamp = frame_timestamp;
       }
 
-      packet->replacements = &session.replacements;
+      packet->replacements = session.replacements;
       packet->channel_data = channel_data;
       packets->raise(std::move(packet));
     }

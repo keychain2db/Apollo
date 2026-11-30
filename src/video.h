@@ -4,6 +4,10 @@
  */
 #pragma once
 
+#include <memory>
+#include <string>
+#include <string_view>
+
 #ifdef SUNSHINE_TESTS
   #include <functional>
 #endif
