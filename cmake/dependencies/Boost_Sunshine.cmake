@@ -112,7 +112,35 @@ if(NOT Boost_FOUND)
         file(WRITE "${BOOST_LOCALE_CMAKE}" "${BOOST_LOCALE_CMAKE_CONTENT}")
     endif()
 
-    FetchContent_MakeAvailable(Boost)
+    if(NOT boost_SOURCE_DIR OR NOT EXISTS "${boost_SOURCE_DIR}/CMakeLists.txt")
+        message(FATAL_ERROR "Pinned Boost source was not populated before target configuration.")
+    endif()
+
+    # MakeAvailable skips adding a dependency already populated in this configure run.
+    # Recreate its find_package redirects before adding the prepared source directly.
+    if(CMAKE_VERSION VERSION_GREATER_EQUAL "3.24.0")
+        set(BOOST_REDIRECT_CONFIG "${CMAKE_FIND_PACKAGE_REDIRECTS_DIR}/boost-config.cmake")
+        set(BOOST_REDIRECT_VERSION "${CMAKE_FIND_PACKAGE_REDIRECTS_DIR}/boost-config-version.cmake")
+        if(NOT EXISTS "${BOOST_REDIRECT_CONFIG}")
+            file(WRITE "${BOOST_REDIRECT_CONFIG}"
+                    "include(\"${CMAKE_FIND_PACKAGE_REDIRECTS_DIR}/boost-extra.cmake\" OPTIONAL)\ninclude(\"${CMAKE_FIND_PACKAGE_REDIRECTS_DIR}/BoostExtra.cmake\" OPTIONAL)\n")
+        endif()
+        if(NOT EXISTS "${BOOST_REDIRECT_VERSION}")
+            file(WRITE "${BOOST_REDIRECT_VERSION}"
+                    "set(PACKAGE_VERSION \"${BOOST_VERSION}\")\nif(PACKAGE_FIND_VERSION VERSION_GREATER PACKAGE_VERSION)\n    set(PACKAGE_VERSION_COMPATIBLE FALSE)\nelse()\n    set(PACKAGE_VERSION_COMPATIBLE TRUE)\n    if(PACKAGE_FIND_VERSION VERSION_EQUAL PACKAGE_VERSION)\n        set(PACKAGE_VERSION_EXACT TRUE)\n    endif()\nendif()\n")
+        endif()
+    endif()
+
+    set(Boost_SOURCE_DIR "${boost_SOURCE_DIR}")
+    set(Boost_BINARY_DIR "${boost_BINARY_DIR}")
+    if(APPLE AND CMAKE_VERSION VERSION_GREATER_EQUAL "3.25.0")
+        add_subdirectory("${Boost_SOURCE_DIR}" "${Boost_BINARY_DIR}" SYSTEM)
+    else()
+        add_subdirectory("${Boost_SOURCE_DIR}" "${Boost_BINARY_DIR}")
+    endif()
+    if(NOT TARGET Boost::headers)
+        message(FATAL_ERROR "Pinned Boost source did not define the required Boost::headers target.")
+    endif()
     set(FETCH_CONTENT_BOOST_USED TRUE)
 
     set(Boost_FOUND TRUE)  # cmake-lint: disable=C0103
