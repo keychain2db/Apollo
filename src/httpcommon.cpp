@@ -134,6 +134,10 @@ namespace http {
     fs::path cert_path = cert;
 
     auto creds = crypto::gen_creds("Sunshine Gamestream Host"sv, 2048);
+    if (creds.pkey.empty() || creds.x509.empty()) {
+      BOOST_LOG(error) << "Couldn't generate the TLS certificate and private key"sv;
+      return -1;
+    }
 
     auto pkey_dir = pkey_path;
     auto cert_dir = cert_path;
