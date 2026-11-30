@@ -1,0 +1,50 @@
+name: Validate Apollo web UI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    paths:
+      - '.github/workflows/validate-web.yml'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'cmake/targets/common.cmake'
+      - 'src_assets/common/assets/web/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Install and build the locked web UI
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Install locked dependencies
+        run: npm ci
+
+      - name: Audit production dependencies
+        run: npm audit --omit=dev --audit-level=moderate
+
+      - name: Build web UI
+        run: npm run build
+
+      - name: Retain development web assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: apollo-web-assets-${{ github.sha }}
+          path: build/assets/web/
+          if-no-files-found: error
+          retention-days: 7
