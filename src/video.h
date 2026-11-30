@@ -4,6 +4,14 @@
  */
 #pragma once
 
+#include <memory>
+#include <string>
+#include <string_view>
+
+#ifdef SUNSHINE_TESTS
+  #include <functional>
+#endif
+
 // local includes
 #include "input.h"
 #include "platform/common.h"
@@ -247,18 +255,19 @@ namespace video {
     virtual size_t data_size() = 0;
 
     struct replace_t {
-      std::string_view old;
-      std::string_view _new;
+      std::string old;
+      std::string _new;
 
       KITTY_DEFAULT_CONSTR_MOVE(replace_t)
 
-      replace_t(std::string_view old, std::string_view _new) noexcept:
-          old {std::move(old)},
-          _new {std::move(_new)} {
+      replace_t(std::string_view old, std::string_view _new):
+          old {old},
+          _new {_new} {
       }
     };
 
-    std::vector<replace_t> *replacements = nullptr;
+    using replacements_t = std::vector<replace_t>;
+    std::shared_ptr<const replacements_t> replacements;
     void *channel_data = nullptr;
     bool after_ref_frame_invalidation = false;
     std::optional<std::chrono::steady_clock::time_point> frame_timestamp;
@@ -346,6 +355,12 @@ namespace video {
     config_t config,
     void *channel_data
   );
+
+#ifdef SUNSHINE_TESTS
+  namespace testing {
+    packet_t run_encoder_probe(const std::function<int(int64_t, safe::mail_raw_t::queue_t<packet_t> &)> &encode_frame);
+  }
+#endif
 
   bool validate_encoder(encoder_t &encoder, bool expect_failure);
 

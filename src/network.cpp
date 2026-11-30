@@ -199,7 +199,7 @@ namespace net {
   /**
    * @brief Returns a string for use as the instance name for mDNS.
    * @param hostname The hostname to use for instance name generation.
-   * @return Hostname-based instance name or "Sunshine" if hostname is invalid.
+   * @return Hostname-based instance name or "Apollo" if no usable prefix remains.
    */
   std::string mdns_instance_name(const std::string_view &hostname) {
     // Start with the unmodified hostname
@@ -210,11 +210,15 @@ namespace net {
       instancename.resize(63);
     }
 
-    for (auto i = 0; i < instancename.size(); i++) {
+    for (std::size_t i = 0; i < instancename.size(); i++) {
+      const auto character = instancename[i];
+      const bool ascii_alphanumeric = (character >= 'a' && character <= 'z') ||
+                                      (character >= 'A' && character <= 'Z') ||
+                                      (character >= '0' && character <= '9');
       // Replace any spaces with dashes
-      if (instancename[i] == ' ') {
+      if (character == ' ') {
         instancename[i] = '-';
-      } else if (!std::isalnum(instancename[i]) && instancename[i] != '-') {
+      } else if (!ascii_alphanumeric && character != '-') {
         // Stop at the first invalid character
         instancename.resize(i);
         break;
