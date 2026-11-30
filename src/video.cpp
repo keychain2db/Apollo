@@ -1310,7 +1310,11 @@ namespace video {
         }
 
         while (capture_ctx_queue->peek()) {
-          capture_ctxs.emplace_back(std::move(*capture_ctx_queue->pop()));
+          auto pending = capture_ctx_queue->pop(0ms);
+          if (!pending) {
+            return false;
+          }
+          capture_ctxs.emplace_back(std::move(*pending));
         }
 
         if (switch_display_event->peek()) {
@@ -2376,9 +2380,8 @@ namespace video {
       return;
     }
 
-    ref->capture_ctx_queue->raise(capture_ctx_t {images, config});
-
-    if (!ref->capture_ctx_queue->running()) {
+    if (!ref->capture_ctx_queue->try_raise(capture_ctx_t {images, config})) {
+      BOOST_LOG(warning) << "Capture registration queue unavailable"sv;
       return;
     }
 
@@ -2456,10 +2459,11 @@ namespace video {
       capture_async(std::move(mail), config, channel_data, output);
     } else {
       safe::signal_t join_event;
+      auto shutdown_event = mail->event<bool>(mail::shutdown);
       auto ref = capture_thread_sync.ref();
-      ref->encode_session_ctx_queue.raise(sync_session_ctx_t {
+      if (!ref || !ref->encode_session_ctx_queue.try_raise(sync_session_ctx_t {
         &join_event,
-        mail->event<bool>(mail::shutdown),
+        shutdown_event,
         output ? output : mail::man->queue<packet_t>(mail::video_packets),
         std::move(idr_events),
         mail->event<hdr_info_t>(mail::hdr),
@@ -2467,9 +2471,13 @@ namespace video {
         config,
         1,
         channel_data,
-      });
+      })) {
+        BOOST_LOG(warning) << "Encoder registration queue unavailable"sv;
+        shutdown_event->raise(true);
+        return;
+      }
 
-      // Wait for join signal
+      // Wait for join signal only after the worker owns the registration.
       join_event.view();
     }
   }

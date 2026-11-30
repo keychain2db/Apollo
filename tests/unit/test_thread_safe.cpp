@@ -90,3 +90,25 @@ TEST(ThreadSafe, SamePostNameInIndependentMailboxes) {
   EXPECT_EQ(native->pop(0ms), std::optional<int>(1));
   EXPECT_TRUE(native->running());
 }
+
+TEST(ThreadSafe, RegistrationQueueNeverDiscardsAcceptedWork) {
+  safe::queue_t<int> queue {2};
+  EXPECT_TRUE(queue.try_raise(1));
+  EXPECT_TRUE(queue.try_raise(2));
+  EXPECT_FALSE(queue.try_raise(3));
+  EXPECT_EQ(queue.pop(0ms), std::optional<int>(1));
+  EXPECT_TRUE(queue.try_raise(3));
+  EXPECT_EQ(queue.pop(0ms), std::optional<int>(2));
+  EXPECT_EQ(queue.pop(0ms), std::optional<int>(3));
+  queue.stop();
+  EXPECT_FALSE(queue.try_raise(4));
+}
+
+TEST(ThreadSafe, MediaQueueRetainsExistingOverflowPolicy) {
+  safe::queue_t<int> queue {2};
+  queue.raise(1);
+  queue.raise(2);
+  queue.raise(3);
+  EXPECT_EQ(queue.pop(0ms), std::optional<int>(3));
+  EXPECT_FALSE(queue.pop(0ms));
+}

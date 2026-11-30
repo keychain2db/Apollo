@@ -273,6 +273,19 @@ namespace safe {
       _cv.notify_all();
     }
 
+    // Registration/control messages cannot be discarded to make room for a
+    // newer message. Reject admission instead, without changing media policy.
+    template<class... Args>
+    bool try_raise(Args &&...args) {
+      std::lock_guard lg {_lock};
+      if (!_continue || _queue.size() >= _max_elements) {
+        return false;
+      }
+      _queue.emplace_back(std::forward<Args>(args)...);
+      _cv.notify_all();
+      return true;
+    }
+
     bool peek() {
       std::lock_guard lg {_lock};
       return _continue && !_queue.empty();
