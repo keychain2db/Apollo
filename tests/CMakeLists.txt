@@ -60,6 +60,12 @@ add_subdirectory(remoteidd)
 set(SUNSHINE_SOURCES
         ${SUNSHINE_TARGET_FILES})
 
+# Compile the original WebRTC wire-format code in the test target during
+# the protocol port. Runtime wiring needs separate listener and pairing review.
+list(APPEND TEST_SOURCES
+        "${CMAKE_SOURCE_DIR}/src/webrtc/protocol.cpp"
+        "${CMAKE_SOURCE_DIR}/src/webrtc/sdp.cpp")
+
 # remove main.cpp from the list of sources
 list(REMOVE_ITEM SUNSHINE_SOURCES ${CMAKE_SOURCE_DIR}/src/main.cpp)
 
