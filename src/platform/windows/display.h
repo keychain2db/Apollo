@@ -392,6 +392,8 @@ namespace platf::dxgi {
   class display_remoteidd_vram_t: public display_vram_t {
     std::unique_ptr<osms::ridd::NamedFrameConsumer> consumer;
     uint64_t last_frame = 0;
+    std::chrono::steady_clock::time_point next_binding_check {};
+    bool validate_binding();
 
   public:
     int init(const ::video::config_t &config, const std::string &display_name);

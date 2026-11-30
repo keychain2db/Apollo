@@ -45,5 +45,15 @@ int main()
     auto unknown = secondary; unknown.Container = {};
     assert(!SelectUniqueContainerSource({monitor, unknown}, binding->Container));
     assert(!SelectUniqueContainerSource({monitor}, {}));
+    const DisplayGeometry geom{-1920, 0, 0, 1080, -1920, 0, 4480, 1440};
+    assert(MatchesDisplayGeometry(geom, 1920, 1080, 0, 0, 4480, 1440));
+    auto moved = geom; moved.Left += 100; moved.Right += 100;
+    assert(!MatchesDisplayGeometry(moved, 1920, 1080, 0, 0, 4480, 1440));
+    moved = geom; moved.VirtualLeft -= 100;
+    assert(!MatchesDisplayGeometry(moved, 1920, 1080, 0, 0, 4480, 1440));
+    moved = geom; moved.VirtualWidth += 100;
+    assert(!MatchesDisplayGeometry(moved, 1920, 1080, 0, 0, 4480, 1440));
+    assert(!MatchesDisplayGeometry(geom, 1920, 1080, -1, 0, 4480, 1440));
+    assert(!MatchesDisplayGeometry(geom, 1920, 1080, INT32_MAX, 0, INT32_MAX, 1440));
     std::cout << "Display binding contract passed\n";
 }

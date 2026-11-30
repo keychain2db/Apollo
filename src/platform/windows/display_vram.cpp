@@ -21,6 +21,9 @@ extern "C" {
 
 // local includes
 #include "display.h"
+#ifdef APOLLO_REMOTEIDD
+  #include "remoteidd/WindowsDisplayBinding.h"
+#endif
 #include "misc.h"
 #include "src/config.h"
 #include "src/logging.h"
@@ -1713,6 +1716,20 @@ namespace platf::dxgi {
   }
 
 #ifdef APOLLO_REMOTEIDD
+  bool display_remoteidd_vram_t::validate_binding() {
+    const auto binding = osms::ridd::ParseDisplayBinding(config::video.remoteidd_display_binding);
+    const auto source = binding ? osms::ridd::ResolveDisplaySource(*binding) : std::nullopt;
+    DXGI_OUTPUT_DESC desc {};
+    if (!source || !output || !factory->IsCurrent() || FAILED(output->GetDesc(&desc)) ||
+        !desc.AttachedToDesktop || desc.Rotation != DXGI_MODE_ROTATION_IDENTITY || *source != desc.DeviceName) return false;
+    const osms::ridd::DisplayGeometry geometry {
+      desc.DesktopCoordinates.left, desc.DesktopCoordinates.top, desc.DesktopCoordinates.right, desc.DesktopCoordinates.bottom,
+      GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN),
+      GetSystemMetrics(SM_CXVIRTUALSCREEN), GetSystemMetrics(SM_CYVIRTUALSCREEN)
+    };
+    return osms::ridd::MatchesDisplayGeometry(geometry, width, height, offset_x, offset_y, env_width, env_height);
+  }
+
   int display_remoteidd_vram_t::init(const ::video::config_t &config, const std::string &display_name) {
     DWORD session_id = 0;
     if (!osms::ridd::ValidChannelId(config::video.remoteidd_channel) ||
@@ -1720,6 +1737,8 @@ namespace platf::dxgi {
         display_base_t::init(config, display_name) || display_rotation != DXGI_MODE_ROTATION_IDENTITY) {
       return -1;
     }
+    if (!validate_binding()) return -1;
+    next_binding_check = std::chrono::steady_clock::now() + std::chrono::milliseconds(250);
     Microsoft::WRL::ComPtr<ID3D11Device> capture_device(device.get());
     consumer = std::make_unique<osms::ridd::NamedFrameConsumer>(capture_device, session_id, config::video.remoteidd_channel);
     if (!consumer->Open() || consumer->WaitFrame(1500) != osms::ridd::NamedFrameConsumer::Wait::Frame) return -1;
@@ -1743,6 +1762,12 @@ namespace platf::dxgi {
   capture_e display_remoteidd_vram_t::snapshot(const pull_free_image_cb_t &pull_free_image_cb,
       std::shared_ptr<platf::img_t> &img_out, std::chrono::milliseconds timeout, bool) {
     const auto wait = consumer->WaitFrame(static_cast<DWORD>(std::clamp<int64_t>(timeout.count(), 0, 1000)));
+    // Recheck even on an idle desktop. Do not query SetupAPI/CCD every frame.
+    const auto now = std::chrono::steady_clock::now();
+    if (now >= next_binding_check) {
+      if (!validate_binding()) return capture_e::reinit;
+      next_binding_check = now + std::chrono::milliseconds(250);
+    }
     if (wait == osms::ridd::NamedFrameConsumer::Wait::Timeout) return capture_e::timeout;
     if (wait != osms::ridd::NamedFrameConsumer::Wait::Frame) return capture_e::reinit;
     std::shared_ptr<platf::img_t> img;

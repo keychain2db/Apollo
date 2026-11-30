@@ -55,6 +55,24 @@ namespace osms::ridd
         return binding;
     }
 
+    // Geometry used for the capture image and absolute input mapping. Use
+    // widened arithmetic so malformed coordinates cannot overflow comparisons.
+    struct DisplayGeometry
+    {
+        int32_t Left, Top, Right, Bottom;
+        int32_t VirtualLeft, VirtualTop, VirtualWidth, VirtualHeight;
+    };
+
+    inline bool MatchesDisplayGeometry(const DisplayGeometry& current, int32_t width, int32_t height,
+                                       int32_t offsetX, int32_t offsetY, int32_t envWidth, int32_t envHeight) noexcept
+    {
+        return width > 0 && height > 0 && envWidth > 0 && envHeight > 0 &&
+            offsetX >= 0 && offsetY >= 0 && int64_t(offsetX) + width <= envWidth && int64_t(offsetY) + height <= envHeight &&
+            int64_t(current.Right) - current.Left == width && int64_t(current.Bottom) - current.Top == height &&
+            int64_t(current.Left) - current.VirtualLeft == offsetX && int64_t(current.Top) - current.VirtualTop == offsetY &&
+            current.VirtualWidth == envWidth && current.VirtualHeight == envHeight;
+    }
+
     struct DisplayPath
     {
         uint64_t TargetAdapter = 0;
