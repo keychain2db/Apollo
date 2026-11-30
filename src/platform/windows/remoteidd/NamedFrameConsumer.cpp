@@ -1,5 +1,6 @@
 #include "NamedFrameConsumer.h"
 #include <dxgi1_2.h>
+#include <aclapi.h>
 #include <utility>
 
 using namespace Microsoft::WRL;
@@ -11,6 +12,20 @@ namespace osms::ridd
     { device.As(&m_device); }
     NamedFrameConsumer::~NamedFrameConsumer() { Close(); }
 
+    // The production Global namespace is reserved for trusted service/driver
+    // producers. Local is only used by the same-logon GPU laboratory tests.
+    static bool TrustedChannelOwner(HANDLE handle)
+    {
+        PSID owner = nullptr;
+        PSECURITY_DESCRIPTOR sd = nullptr;
+        const DWORD result = GetSecurityInfo(handle, SE_KERNEL_OBJECT, OWNER_SECURITY_INFORMATION,
+                                             &owner, nullptr, nullptr, nullptr, &sd);
+        const bool trusted = result == ERROR_SUCCESS && owner && IsValidSid(owner) &&
+            (IsWellKnownSid(owner, WinLocalSystemSid) || IsWellKnownSid(owner, WinLocalServiceSid));
+        if (sd) LocalFree(sd);
+        return trusted;
+    }
+
     bool NamedFrameConsumer::Open()
     {
         if (m_slot) return true;
@@ -18,11 +33,12 @@ namespace osms::ridd
         const auto slotName = ChannelObjectName(m_ns, m_id, false);
         const auto readyName = ChannelObjectName(m_ns, m_id, true);
         if (slotName.empty() || readyName.empty()) return false;
-        m_map = OpenFileMappingW(FILE_MAP_READ, FALSE, slotName.c_str());
+        m_map = OpenFileMappingW(FILE_MAP_READ | READ_CONTROL, FALSE, slotName.c_str());
         if (!m_map) return false;
+        if (m_ns == L"Global\\" && !TrustedChannelOwner(m_map)) { Close(); return false; }
         m_slot = static_cast<const NamedFrameSlot*>(MapViewOfFile(m_map, FILE_MAP_READ, 0, 0, sizeof(NamedFrameSlot)));
-        m_ready = OpenEventW(SYNCHRONIZE, FALSE, readyName.c_str());
-        if (!m_slot || !m_ready || m_slot->Version != kNamedFrameVersion ||
+        m_ready = OpenEventW(SYNCHRONIZE | READ_CONTROL, FALSE, readyName.c_str());
+        if (!m_slot || !m_ready || (m_ns == L"Global\\" && !TrustedChannelOwner(m_ready)) || m_slot->Version != kNamedFrameVersion ||
             m_slot->SessionId != m_session || m_slot->MonitorIndex != kPrimaryCaptureConnector || m_slot->Reserved)
         { Close(); return false; }
         return true;

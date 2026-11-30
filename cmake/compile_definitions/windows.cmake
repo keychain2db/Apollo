@@ -77,6 +77,7 @@ option(APOLLO_REMOTEIDD "Build the experimental RemoteIdd GPU capture adapter" O
 if(APOLLO_REMOTEIDD)
     list(APPEND PLATFORM_TARGET_FILES "${CMAKE_SOURCE_DIR}/src/platform/windows/remoteidd/NamedFrameConsumer.cpp")
     list(APPEND SUNSHINE_DEFINITIONS APOLLO_REMOTEIDD)
+    list(APPEND PLATFORM_LIBRARIES advapi32)
 endif()
 
 set(OPENSSL_LIBRARIES
