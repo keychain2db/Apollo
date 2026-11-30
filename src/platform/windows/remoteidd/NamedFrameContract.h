@@ -1,7 +1,9 @@
 // Version 3 capture transport: no process IDs or process-local handles cross the boundary.
 // Channel IDs are provisioned by a trusted producer, not discovered by session number.
 #pragma once
+#include <cstddef>
 #include <cstdint>
+#include <type_traits>
 #include <string>
 #include <string_view>
 #include "NamedTextureName.h"
@@ -44,7 +46,20 @@ namespace osms::ridd
         uint32_t Reserved = 0;
         char TextureName[kResourceNameCapacity] = {};
     };
+    // Size alone cannot detect same-size field reordering or changes to the
+    // representation used by separately built producer and consumer binaries.
+    static_assert(std::is_standard_layout_v<NamedFrameInfo> &&
+        std::is_trivially_copyable_v<NamedFrameInfo>, "Named frame representation changed");
     static_assert(sizeof(NamedFrameInfo) == 104, "Named frame ABI changed");
+    static_assert(offsetof(NamedFrameInfo, FrameId) == 0 &&
+        offsetof(NamedFrameInfo, QpcPresent) == 8 &&
+        offsetof(NamedFrameInfo, Width) == 16 &&
+        offsetof(NamedFrameInfo, Height) == 20 &&
+        offsetof(NamedFrameInfo, RefreshNumer) == 24 &&
+        offsetof(NamedFrameInfo, RefreshDenom) == 28 &&
+        offsetof(NamedFrameInfo, DxgiFormat) == 32 &&
+        offsetof(NamedFrameInfo, Reserved) == 36 &&
+        offsetof(NamedFrameInfo, TextureName) == 40, "Named frame field offsets changed");
 
     // An all-zero descriptor before the first frame is a startup state, not
     // a malformed descriptor. After observation the same state is invalidation.
