@@ -68,10 +68,8 @@ namespace safe {
         return util::false_v<status_t>;
       }
 
-      while (!_status) {
-        if (!_continue || _cv.wait_for(ul, delay) == std::cv_status::timeout) {
-          return util::false_v<status_t>;
-        }
+      if (!_cv.wait_for(ul, delay, [&] { return !_continue || (bool) _status; }) || !_continue) {
+        return util::false_v<status_t>;
       }
 
       auto val = std::move(_status);
@@ -107,16 +105,15 @@ namespace safe {
         return util::false_v<status_t>;
       }
 
-      while (!_status) {
-        if (!_continue || _cv.wait_for(ul, delay) == std::cv_status::timeout) {
-          return util::false_v<status_t>;
-        }
+      if (!_cv.wait_for(ul, delay, [&] { return !_continue || (bool) _status; }) || !_continue) {
+        return util::false_v<status_t>;
       }
 
       return _status;
     }
 
     bool peek() {
+      std::lock_guard lg {_lock};
       return _continue && (bool) _status;
     }
 
@@ -137,6 +134,7 @@ namespace safe {
     }
 
     [[nodiscard]] bool running() const {
+      std::lock_guard lg {_lock};
       return _continue;
     }
 
@@ -145,7 +143,7 @@ namespace safe {
     status_t _status {util::false_v<status_t>};
 
     std::condition_variable _cv;
-    std::mutex _lock;
+    mutable std::mutex _lock;
   };
 
   template<class T>
@@ -276,6 +274,7 @@ namespace safe {
     }
 
     bool peek() {
+      std::lock_guard lg {_lock};
       return _continue && !_queue.empty();
     }
 
@@ -287,10 +286,8 @@ namespace safe {
         return util::false_v<status_t>;
       }
 
-      while (_queue.empty()) {
-        if (!_continue || _cv.wait_for(ul, delay) == std::cv_status::timeout) {
-          return util::false_v<status_t>;
-        }
+      if (!_cv.wait_for(ul, delay, [&] { return !_continue || !_queue.empty(); }) || !_continue) {
+        return util::false_v<status_t>;
       }
 
       auto val = std::move(_queue.front());
@@ -333,6 +330,7 @@ namespace safe {
     }
 
     [[nodiscard]] bool running() const {
+      std::lock_guard lg {_lock};
       return _continue;
     }
 
@@ -340,7 +338,7 @@ namespace safe {
     bool _continue {true};
     std::uint32_t _max_elements;
 
-    std::mutex _lock;
+    mutable std::mutex _lock;
     std::condition_variable _cv;
 
     std::vector<T> _queue;
