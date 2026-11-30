@@ -5,19 +5,30 @@
 #include <optional>
 #include <string_view>
 #include <vector>
+#include <array>
+#include <string>
 
 namespace osms::ridd
 {
+    using MonitorContainer = std::array<uint8_t, 16>;
+
+    inline bool ValidContainer(const MonitorContainer& id) noexcept
+    {
+        for (auto byte : id) if (byte) return true;
+        return false;
+    }
+
     struct DisplayBinding
     {
         uint64_t TargetAdapter = 0;
         uint32_t TargetId = 0;
         uint64_t RenderAdapter = 0;
+        MonitorContainer Container{};
     };
 
     inline std::optional<DisplayBinding> ParseDisplayBinding(std::string_view text) noexcept
     {
-        if (text.size() != 42 || text[16] != ':' || text[25] != ':') return {};
+        if (text.size() != 75 || text[16] != ':' || text[25] != ':' || text[42] != ':') return {};
         auto parse = [](std::string_view value, uint64_t& result) {
             result = 0;
             for (char c : value)
@@ -32,8 +43,15 @@ namespace osms::ridd
         uint64_t target = 0;
         if (!parse(text.substr(0, 16), binding.TargetAdapter) || !binding.TargetAdapter ||
             !parse(text.substr(17, 8), target) ||
-            !parse(text.substr(26), binding.RenderAdapter) || !binding.RenderAdapter) return {};
+            !parse(text.substr(26, 16), binding.RenderAdapter) || !binding.RenderAdapter) return {};
         binding.TargetId = static_cast<uint32_t>(target);
+        for (size_t i = 0; i < binding.Container.size(); ++i)
+        {
+            uint64_t byte = 0;
+            if (!parse(text.substr(43 + i * 2, 2), byte)) return {};
+            binding.Container[i] = static_cast<uint8_t>(byte);
+        }
+        if (!ValidContainer(binding.Container)) return {};
         return binding;
     }
 
@@ -68,4 +86,31 @@ namespace osms::ridd
                 paths[i].SourceId == selected.SourceId) return {};
         return match;
     }
+
+    struct SessionMonitor
+    {
+        std::wstring Source;
+        MonitorContainer Container{};
+    };
+
+    // These records must come from active, attached monitor interfaces in the
+    // consumer's own session. No name similarity, geometry, or ordinal guess.
+    inline std::optional<size_t> SelectUniqueContainerSource(const std::vector<SessionMonitor>& monitors,
+                                                              const MonitorContainer& expected) noexcept
+    {
+        if (!ValidContainer(expected)) return {};
+        std::optional<size_t> match;
+        for (size_t i = 0; i < monitors.size(); ++i)
+        {
+            if (monitors[i].Source.empty() || !ValidContainer(monitors[i].Container)) return {};
+            if (monitors[i].Container != expected) continue;
+            if (match) return {};
+            match = i;
+        }
+        if (!match) return {};
+        for (size_t i = 0; i < monitors.size(); ++i)
+            if (i != *match && monitors[i].Source == monitors[*match].Source) return {};
+        return match;
+    }
+
 }
