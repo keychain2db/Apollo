@@ -22,6 +22,9 @@ int main()
     const auto name = MakeTextureName(L"Global\\", TextureNonce{});
     std::transform(name.begin(), name.end(), frame.TextureName, [](wchar_t c) { return static_cast<char>(c); });
     assert(ValidNamedFrame(frame, L"Global\\"));
+    assert(FrameTextureName(frame, L"Global\\") == name);
+    auto hidden = frame; hidden.TextureName[name.size() + 1] = 'x';
+    assert(!ValidNamedFrame(hidden, L"Global\\"));
     assert(!ValidNamedFrame(frame, L"Local\\"));
     auto copy = frame;
     assert(SameNamedTexture(frame, copy, L"Global\\"));

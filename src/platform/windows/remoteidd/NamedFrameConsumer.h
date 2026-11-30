@@ -1,5 +1,6 @@
 // Experimental v3 consumer: opens only a resource-specific name from a provisioned channel.
 #pragma once
+#include <windows.h>
 #include <d3d11_1.h>
 #include <wrl/client.h>
 #include "NamedFrameSlot.h"
@@ -31,7 +32,7 @@ namespace osms::ridd
         const NamedFrameSlot* m_slot = nullptr;
         Microsoft::WRL::ComPtr<ID3D11Texture2D> m_texture;
         Microsoft::WRL::ComPtr<IDXGIKeyedMutex> m_mutex;
-        std::wstring m_textureName;
+        std::string m_textureName;
         bool m_held = false;
     };
 }

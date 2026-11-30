@@ -57,15 +57,15 @@ namespace osms::ridd
 
     bool NamedFrameConsumer::OpenTexture(const NamedFrameInfo& frame)
     {
-        const auto name = FrameTextureName(frame, m_ns);
+        const auto name = FrameTextureNameView(frame, m_ns);
         if (name.empty()) return false;
-        if (m_texture && name == m_textureName) return true;
+        if (m_texture && name == std::string_view(m_textureName)) return true;
         m_mutex.Reset(); m_texture.Reset(); m_textureName.clear();
         ComPtr<ID3D11Texture2D> tex;
         ComPtr<IDXGIKeyedMutex> mutex;
-        if (FAILED(m_device->OpenSharedResourceByName(name.c_str(), DXGI_SHARED_RESOURCE_READ, IID_PPV_ARGS(&tex))) ||
+        if (FAILED(m_device->OpenSharedResourceByName(std::wstring(name.begin(), name.end()).c_str(), DXGI_SHARED_RESOURCE_READ, IID_PPV_ARGS(&tex))) ||
             FAILED(tex.As(&mutex))) return false;
-        m_texture = tex; m_mutex = mutex; m_textureName = name;
+        m_texture = tex; m_mutex = mutex; m_textureName.assign(name.data(), name.size());
         return true;
     }
 

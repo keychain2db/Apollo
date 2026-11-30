@@ -46,16 +46,27 @@ namespace osms::ridd
     };
     static_assert(sizeof(NamedFrameInfo) == 104, "Named frame ABI changed");
 
+    // Validate the fixed-size wire field without allocating on the frame hot path.
+    // Require a canonical zero-filled tail, not a second hidden string after NUL.
+    inline std::string_view FrameTextureNameView(const NamedFrameInfo& frame, std::wstring_view ns) noexcept
+    {
+        const std::string_view prefix = ns == L"Global\\" ? "Global\\OsmsRiddTexture-" :
+            ns == L"Local\\" ? "Local\\OsmsRiddTexture-" : "";
+        if (prefix.empty()) return {};
+        const size_t size = prefix.size() + 32;
+        const std::string_view name(frame.TextureName, size);
+        if (name.substr(0, prefix.size()) != prefix) return {};
+        for (char c : name.substr(prefix.size()))
+            if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return {};
+        for (size_t i = size; i < kResourceNameCapacity; ++i)
+            if (frame.TextureName[i]) return {};
+        return name;
+    }
+
     inline std::wstring FrameTextureName(const NamedFrameInfo& frame, std::wstring_view ns)
     {
-        std::wstring name;
-        for (char c : frame.TextureName)
-        {
-            if (!c) return IsTextureName(name, ns) ? name : std::wstring{};
-            if (static_cast<unsigned char>(c) > 127) return {};
-            name += static_cast<wchar_t>(c);
-        }
-        return {}; // no terminator within the wire field
+        const auto name = FrameTextureNameView(frame, ns);
+        return std::wstring(name.begin(), name.end());
     }
 
     inline bool ValidNamedFrame(const NamedFrameInfo& frame, std::wstring_view ns)
@@ -66,13 +77,13 @@ namespace osms::ridd
             !frame.Reserved && frame.RefreshNumer && frame.RefreshDenom &&
             frame.RefreshNumer >= frame.RefreshDenom &&
             uint64_t(frame.RefreshNumer) <= uint64_t(frame.RefreshDenom) * 1000 &&
-            !FrameTextureName(frame, ns).empty();
+            !FrameTextureNameView(frame, ns).empty();
     }
 
     inline bool SameNamedTexture(const NamedFrameInfo& a, const NamedFrameInfo& b,
                                  std::wstring_view ns)
     {
-        const auto name = FrameTextureName(a, ns);
-        return !name.empty() && name == FrameTextureName(b, ns);
+        const auto name = FrameTextureNameView(a, ns);
+        return !name.empty() && name == FrameTextureNameView(b, ns);
     }
 }
