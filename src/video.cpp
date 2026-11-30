@@ -1179,6 +1179,9 @@ namespace video {
       // Get all the monitor names now, rather than at boot, to
       // get the most up-to-date list available monitors
       refresh_displays(encoder.platform_formats->dev_type, display_names, display_p);
+      if (display_p < 0 || static_cast<size_t>(display_p) >= display_names.size()) {
+        return;
+      }
       disp = platf::display(encoder.platform_formats->dev_type, display_names[display_p], capture_ctxs.front().config);
       if (disp) {
         proc::proc.display_name = display_names[display_p];
@@ -1348,7 +1351,7 @@ namespace video {
             // display_wp is modified in this thread only
             // Wait for the other shared_ptr's of display to be destroyed.
             // New displays will only be created in this thread.
-            while (display_wp->use_count() != 1) {
+            while (capture_ctx_queue->running() && display_wp->use_count() != 1) {
               // Free images that weren't consumed by the encoders. These can reference the display and prevent
               // the ref count from reaching 1. We do this here rather than on the encoder thread to avoid race
               // conditions where the encoding loop might free a good frame after reinitializing if we capture
@@ -1366,7 +1369,17 @@ namespace video {
                 ++capture_ctx;
               });
 
+              if (capture_ctxs.empty()) {
+                return;
+              }
               std::this_thread::sleep_for(20ms);
+            }
+
+            // A retired queue or an empty registration list cannot authorize a
+            // new capture attempt. In particular, do not wait indefinitely for
+            // an asynchronous encoder teardown to release its display.
+            if (!capture_ctx_queue->running() || capture_ctxs.empty()) {
+              return;
             }
 
             while (capture_ctx_queue->running()) {
@@ -1378,8 +1391,14 @@ namespace video {
               refresh_displays(encoder.platform_formats->dev_type, display_names, display_p, proc::proc.display_name);
 
               // Process any pending display switch with the new list of displays
-              if (switch_display_event->peek()) {
-                display_p = std::clamp(*switch_display_event->pop(), 0, (int) display_names.size() - 1);
+              if (display_names.empty()) {
+                return;
+              }
+              if (auto requested = switch_display_event->pop(0ms)) {
+                display_p = std::clamp(*requested, 0, (int) display_names.size() - 1);
+              }
+              if (display_p < 0 || static_cast<size_t>(display_p) >= display_names.size()) {
+                return;
               }
 
               // reset_display() will sleep between retries
@@ -2210,8 +2229,14 @@ namespace video {
       refresh_displays(encoder.platform_formats->dev_type, display_names, display_p);
 
       // Process any pending display switch with the new list of displays
-      if (switch_display_event->peek()) {
-        display_p = std::clamp(*switch_display_event->pop(), 0, (int) display_names.size() - 1);
+      if (display_names.empty()) {
+        return encode_e::error;
+      }
+      if (auto requested = switch_display_event->pop(0ms)) {
+        display_p = std::clamp(*requested, 0, (int) display_names.size() - 1);
+      }
+      if (display_p < 0 || static_cast<size_t>(display_p) >= display_names.size()) {
+        return encode_e::error;
       }
 
       // reset_display() will sleep between retries
@@ -2403,11 +2428,12 @@ namespace video {
       std::shared_ptr<platf::display_t> display;
       {
         auto lg = ref->display_wp.lock();
-        if (ref->display_wp->expired()) {
-          continue;
-        }
-
         display = ref->display_wp->lock();
+      }
+      if (!display) {
+        // Do not spin while the capture worker is starting or recovering.
+        std::this_thread::sleep_for(20ms);
+        continue;
       }
 
       auto &encoder = *chosen_encoder;
