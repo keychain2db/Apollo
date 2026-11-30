@@ -453,11 +453,18 @@ namespace safe {
 
       if (!_count) {
         _object.emplace();
-        if (_construct(*_object)) {
-          // Failed starts have not acquired a reference. Destroy their RAII
-          // members before another caller retries initialization.
+        try {
+          if (_construct(*_object)) {
+            // Failed starts have not acquired a reference. Destroy their RAII
+            // members before another caller retries initialization.
+            _object.reset();
+            return ptr_t {nullptr};
+          }
+        } catch (...) {
+          // Initialization callbacks must retire any workers they started
+          // before returning or throwing. Release the remaining RAII members.
           _object.reset();
-          return ptr_t {nullptr};
+          throw;
         }
       }
 

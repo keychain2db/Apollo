@@ -7,6 +7,7 @@
 #include <fstream>
 #include <future>
 #include <queue>
+#include <system_error>
 
 // lib includes
 #include <boost/endian/arithmetic.hpp>
@@ -333,6 +334,9 @@ namespace stream {
 
   struct broadcast_ctx_t {
     message_queue_queue_t message_queue_queue;
+    safe::mail_raw_t::event_t<bool> broadcast_shutdown_event;
+    safe::mail_raw_t::queue_t<video::packet_t> video_packets;
+    safe::mail_raw_t::queue_t<audio::packet_t> audio_packets;
 
     std::thread recv_thread;
     std::thread video_thread;
@@ -1803,47 +1807,61 @@ namespace stream {
 
     ctx.message_queue_queue = std::make_shared<message_queue_queue_t::element_type>(30);
 
-    ctx.video_thread = std::thread {videoBroadcastThread, std::ref(ctx.video_sock)};
-    ctx.audio_thread = std::thread {audioBroadcastThread, std::ref(ctx.audio_sock)};
-    ctx.control_thread = std::thread {controlBroadcastThread, &ctx.control_server};
+    // Keep these posts alive before any worker starts. A late-starting worker
+    // must observe the same retired queue/event during partial-start rollback.
+    ctx.broadcast_shutdown_event = mail::man->event<bool>(mail::broadcast_shutdown);
+    ctx.video_packets = mail::man->queue<video::packet_t>(mail::video_packets);
+    ctx.audio_packets = mail::man->queue<audio::packet_t>(mail::audio_packets);
 
-    ctx.recv_thread = std::thread {recvThread, std::ref(ctx)};
+    try {
+      ctx.video_thread = std::thread {videoBroadcastThread, std::ref(ctx.video_sock)};
+      ctx.audio_thread = std::thread {audioBroadcastThread, std::ref(ctx.audio_sock)};
+      ctx.control_thread = std::thread {controlBroadcastThread, &ctx.control_server};
+      ctx.recv_thread = std::thread {recvThread, std::ref(ctx)};
+    } catch (const std::exception &e) {
+      end_broadcast(ctx);
+      BOOST_LOG(error) << "Couldn't start broadcast workers: "sv << e.what();
+      return -1;
+    }
 
     return 0;
   }
 
   void end_broadcast(broadcast_ctx_t &ctx) {
-    auto broadcast_shutdown_event = mail::man->event<bool>(mail::broadcast_shutdown);
+    ctx.broadcast_shutdown_event->raise(true);
 
-    broadcast_shutdown_event->raise(true);
-
-    auto video_packets = mail::man->queue<video::packet_t>(mail::video_packets);
-    auto audio_packets = mail::man->queue<audio::packet_t>(mail::audio_packets);
-
-    // Minimize delay stopping video/audio threads
-    video_packets->stop();
-    audio_packets->stop();
+    // Minimize delay stopping video/audio threads.
+    ctx.video_packets->stop();
+    ctx.audio_packets->stop();
 
     ctx.message_queue_queue->stop();
     ctx.io_context.stop();
 
-    ctx.video_sock.close();
-    ctx.audio_sock.close();
-
-    video_packets.reset();
-    audio_packets.reset();
+    // Cleanup must also work after a partial thread launch. Preserve the
+    // existing socket shutdown order, but do not throw on socket close errors.
+    boost::system::error_code ec;
+    ctx.video_sock.close(ec);
+    ctx.audio_sock.close(ec);
 
     BOOST_LOG(debug) << "Waiting for main listening thread to end..."sv;
-    ctx.recv_thread.join();
+    if (ctx.recv_thread.joinable()) {
+      ctx.recv_thread.join();
+    }
     BOOST_LOG(debug) << "Waiting for main video thread to end..."sv;
-    ctx.video_thread.join();
+    if (ctx.video_thread.joinable()) {
+      ctx.video_thread.join();
+    }
     BOOST_LOG(debug) << "Waiting for main audio thread to end..."sv;
-    ctx.audio_thread.join();
+    if (ctx.audio_thread.joinable()) {
+      ctx.audio_thread.join();
+    }
     BOOST_LOG(debug) << "Waiting for main control thread to end..."sv;
-    ctx.control_thread.join();
+    if (ctx.control_thread.joinable()) {
+      ctx.control_thread.join();
+    }
     BOOST_LOG(debug) << "All broadcasting threads ended"sv;
 
-    broadcast_shutdown_event->reset();
+    ctx.broadcast_shutdown_event->reset();
   }
 
   int recv_ping(session_t *session, decltype(broadcast)::ptr_t ref, socket_e type, std::string_view expected_payload, udp::endpoint &peer, std::chrono::milliseconds timeout) {

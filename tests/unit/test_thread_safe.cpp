@@ -7,6 +7,7 @@
 
 #include <chrono>
 #include <thread>
+#include <stdexcept>
 
 using namespace std::chrono_literals;
 
@@ -155,4 +156,33 @@ TEST(ThreadSafe, SharedContextAssignmentRetiresPreviousOwner) {
   first.release();
   second.release();
   EXPECT_EQ(stops, 2);
+}
+
+TEST(ThreadSafe, SharedContextExceptionReleasesMembers) {
+  struct Context {
+    std::shared_ptr<int> resource;
+  };
+  auto resource = std::make_shared<int>(42);
+  int starts = 0, stops = 0;
+  auto shared = safe::make_shared<Context>([&](Context &ctx) {
+    ctx.resource = resource;
+    if (++starts == 1) {
+      throw std::runtime_error("test initialization failure");
+    }
+    return 0;
+  }, [&](Context &) { ++stops; });
+  bool threw = false;
+  try {
+    (void) shared.ref();
+  } catch (const std::runtime_error &) {
+    threw = true;
+  }
+  EXPECT_TRUE(threw);
+  EXPECT_EQ(resource.use_count(), 1);
+  EXPECT_EQ(stops, 0);
+  auto next = shared.ref();
+  ASSERT_TRUE(next);
+  next.release();
+  EXPECT_EQ(stops, 1);
+  EXPECT_EQ(resource.use_count(), 1);
 }
