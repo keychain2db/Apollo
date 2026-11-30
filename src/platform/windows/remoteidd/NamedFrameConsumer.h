@@ -22,7 +22,7 @@ namespace osms::ridd
         bool Acquire(DWORD timeout, ID3D11Texture2D** texture, NamedFrameInfo* info, bool consume = true);
         void Release();
     private:
-        enum class SlotRead { Invalid, Busy, Valid };
+        enum class SlotRead { Invalid, Empty, Busy, Valid };
         SlotRead Read(NamedFrameInfo& frame) const;
         bool OpenTexture(const NamedFrameInfo& frame);
         Microsoft::WRL::ComPtr<ID3D11Device1> m_device;

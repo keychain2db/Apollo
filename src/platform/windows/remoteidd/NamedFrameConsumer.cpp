@@ -61,6 +61,7 @@ namespace osms::ridd
         if (!m_slot || m_slot->Version != kNamedFrameVersion || m_slot->SessionId != m_session ||
             m_slot->MonitorIndex != kPrimaryCaptureConnector || m_slot->Reserved) return SlotRead::Invalid;
         if (!ReadNamedFrame(m_slot, frame)) return SlotRead::Busy;
+        if (!m_lastObserved.FrameId && EmptyNamedFrame(frame)) return SlotRead::Empty;
         return ClassifyNamedFrame(frame, m_lastObserved, m_lastAcquiredFrame, m_ns) == NamedFrameAvailability::Invalid ?
             SlotRead::Invalid : SlotRead::Valid;
     }
@@ -68,20 +69,21 @@ namespace osms::ridd
     NamedFrameConsumer::Wait NamedFrameConsumer::WaitFrame(DWORD timeout)
     {
         if (!m_ready) return Wait::Error;
-        // The event is only a hint: another reader may consume it. A stable
-        // invalid descriptor is not an idle desktop, even after a timeout.
-        NamedFrameInfo latest{};
-        const auto initial = Read(latest);
-        if (initial == SlotRead::Valid && IsNewNamedFrame(latest, m_lastAcquiredFrame)) return Wait::Frame;
-        // Before any successful acquisition, an empty slot may simply be
-        // waiting for its first frame. Once observed, fail closed immediately.
-        if (initial == SlotRead::Invalid && m_lastObserved.FrameId) return Wait::Error;
-        const auto wait = WaitForSingleObject(m_ready, timeout);
-        if (wait != WAIT_OBJECT_0 && wait != WAIT_TIMEOUT) return Wait::Error;
-        const auto read = Read(latest);
-        if (read == SlotRead::Invalid) return Wait::Error;
-        if (read == SlotRead::Busy) return Wait::Timeout;
-        return IsNewNamedFrame(latest, m_lastAcquiredFrame) ? Wait::Frame : Wait::Timeout;
+        // The event is only a hint: another reader may consume it. Recheck
+        // both availability and invalidation even without a wakeup. Before
+        // the first acquisition, an empty slot may still be initializing.
+        const auto started = GetTickCount64();
+        for (;;)
+        {
+            NamedFrameInfo latest{};
+            const auto read = Read(latest);
+            if (read == SlotRead::Invalid) return Wait::Error;
+            if (read == SlotRead::Valid && IsNewNamedFrame(latest, m_lastAcquiredFrame)) return Wait::Frame;
+            const auto slice = NamedFrameWaitSlice(started, GetTickCount64(), timeout);
+            if (!slice) return Wait::Timeout;
+            const auto wait = WaitForSingleObject(m_ready, slice);
+            if (wait != WAIT_OBJECT_0 && wait != WAIT_TIMEOUT) return Wait::Error;
+        }
     }
 
     bool NamedFrameConsumer::OpenTexture(const NamedFrameInfo& frame)

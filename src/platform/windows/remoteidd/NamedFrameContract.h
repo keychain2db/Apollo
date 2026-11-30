@@ -46,6 +46,25 @@ namespace osms::ridd
     };
     static_assert(sizeof(NamedFrameInfo) == 104, "Named frame ABI changed");
 
+    // An all-zero descriptor before the first frame is a startup state, not
+    // a malformed descriptor. After observation the same state is invalidation.
+    inline bool EmptyNamedFrame(const NamedFrameInfo& frame) noexcept
+    {
+        if (frame.FrameId || frame.QpcPresent || frame.Width || frame.Height ||
+            frame.RefreshNumer || frame.RefreshDenom || frame.DxgiFormat || frame.Reserved) return false;
+        for (char c : frame.TextureName) if (c) return false;
+        return true;
+    }
+
+    // An auto-reset event may wake a different consumer. Poll the descriptor
+    // within the caller's original wait budget, without extending that budget.
+    inline uint32_t NamedFrameWaitSlice(uint64_t started, uint64_t now, uint32_t timeout) noexcept
+    {
+        if (now < started || now - started >= timeout) return 0;
+        const auto remaining = timeout - static_cast<uint32_t>(now - started);
+        return remaining < 16 ? remaining : 16;
+    }
+
     // Validate the fixed-size wire field without allocating on the frame hot path.
     // Require a canonical zero-filled tail, not a second hidden string after NUL.
     inline std::string_view FrameTextureNameView(const NamedFrameInfo& frame, std::wstring_view ns) noexcept

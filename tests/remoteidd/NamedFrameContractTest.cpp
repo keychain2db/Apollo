@@ -58,6 +58,18 @@ int main()
     assert(!NamedFrameFollows(reused, frame, L"Global\\"));
     reused.FrameId++;
     assert(NamedFrameFollows(reused, frame, L"Global\\"));
+    assert(EmptyNamedFrame({}));
+    assert(!EmptyNamedFrame(frame));
+    NamedFrameInfo malformed{}; malformed.TextureName[63] = 'x';
+    assert(!EmptyNamedFrame(malformed));
+    malformed = {}; malformed.Width = 1;
+    assert(!EmptyNamedFrame(malformed));
+    assert(NamedFrameWaitSlice(100, 100, 0) == 0);
+    assert(NamedFrameWaitSlice(100, 100, 1000) == 16);
+    assert(NamedFrameWaitSlice(100, 1095, 1000) == 5);
+    assert(NamedFrameWaitSlice(100, 1100, 1000) == 0);
+    assert(NamedFrameWaitSlice(100, 99, 1000) == 0);
+    assert(NamedFrameWaitSlice(UINT64_MAX - 10, UINT64_MAX, 16) == 6);
     NamedTextureOpenRetry retry;
     const auto resource = FrameTextureNameView(frame, L"Global\\");
     const auto replacement = FrameTextureNameView(reused, L"Global\\");
