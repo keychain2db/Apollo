@@ -138,6 +138,26 @@ namespace osms::ridd
         return true;
     }
 
+    bool NamedFrameConsumer::AcquireInitial(DWORD timeout, ID3D11Texture2D** texture, NamedFrameInfo* info)
+    {
+        if (!texture || !info || m_held) return false;
+        *texture = nullptr;
+        *info = {};
+        const auto started = GetTickCount64();
+        for (;;)
+        {
+            const auto state = WaitFrame(0);
+            if (state == Wait::Error) return false;
+            if (state == Wait::Frame && Acquire(0, texture, info, false)) return true;
+            // A ready descriptor can remain signaled while its mutex is busy.
+            // Sleep instead of spinning on that descriptor or the ready event.
+            const auto slice = NamedFrameWaitSlice(started, GetTickCount64(), timeout);
+            if (!slice) return false;
+            Sleep(slice);
+            if (!NamedFrameWaitSlice(started, GetTickCount64(), timeout)) return false;
+        }
+    }
+
     void NamedFrameConsumer::RejectTexture()
     {
         m_rejectedTexture = std::move(m_textureName);

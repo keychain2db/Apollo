@@ -1742,10 +1742,10 @@ namespace platf::dxgi {
     next_binding_check = std::chrono::steady_clock::now() + std::chrono::milliseconds(250);
     Microsoft::WRL::ComPtr<ID3D11Device> capture_device(device.get());
     consumer = std::make_unique<osms::ridd::NamedFrameConsumer>(capture_device, session_id, config::video.remoteidd_channel);
-    if (!consumer->Open() || consumer->WaitFrame(1500) != osms::ridd::NamedFrameConsumer::Wait::Frame) return -1;
+    if (!consumer->Open()) return -1;
     texture2d_t texture;
     osms::ridd::NamedFrameInfo info {};
-    if (!consumer->Acquire(0, &texture, &info, false)) return -1;
+    if (!consumer->AcquireInitial(1500, &texture, &info)) return -1;
     auto release = util::fail_guard([&]() { consumer->Release(); });
     D3D11_TEXTURE2D_DESC desc {};
     texture->GetDesc(&desc);

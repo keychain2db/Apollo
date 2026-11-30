@@ -20,6 +20,9 @@ namespace osms::ridd
         void Close();
         Wait WaitFrame(DWORD timeout);
         bool Acquire(DWORD timeout, ID3D11Texture2D** texture, NamedFrameInfo* info, bool consume = true);
+        // Startup-only non-consuming probe. Retry ordinary contention and
+        // unavailable textures within one budget; never wait while holding a mutex.
+        bool AcquireInitial(DWORD timeout, ID3D11Texture2D** texture, NamedFrameInfo* info);
         // A failed release makes the current shared resource unusable.
         bool Release();
     private:
