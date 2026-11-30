@@ -6,6 +6,7 @@
 #include <atomic>
 #include <bitset>
 #include <list>
+#include <system_error>
 #include <thread>
 
 // lib includes
@@ -472,6 +473,7 @@ namespace video {
 
   struct capture_thread_sync_ctx_t {
     encode_session_ctx_queue_t encode_session_ctx_queue {30};
+    std::thread capture_thread;
   };
 
   int start_capture_sync(capture_thread_sync_ctx_t &ctx);
@@ -2333,12 +2335,10 @@ namespace video {
     return encode_e::ok;
   }
 
-  void captureThreadSync() {
-    auto ref = capture_thread_sync.ref();
-
+  void captureThreadSync(capture_thread_sync_ctx_t &owner) {
     std::vector<std::unique_ptr<sync_session_ctx_t>> synced_session_ctxs;
 
-    auto &ctx = ref->encode_session_ctx_queue;
+    auto &ctx = owner.encode_session_ctx_queue;
     auto lg = util::fail_guard([&]() {
       ctx.stop();
 
@@ -3002,13 +3002,18 @@ namespace video {
 
     capture_thread_ctx.capture_ctx_queue = std::make_shared<safe::queue_t<capture_ctx_t>>(30);
 
-    capture_thread_ctx.capture_thread = std::thread {
-      captureThread,
-      capture_thread_ctx.capture_ctx_queue,
-      std::ref(capture_thread_ctx.display_wp),
-      std::ref(capture_thread_ctx.reinit_event),
-      std::ref(*capture_thread_ctx.encoder_p)
-    };
+    try {
+      capture_thread_ctx.capture_thread = std::thread {
+        captureThread,
+        capture_thread_ctx.capture_ctx_queue,
+        std::ref(capture_thread_ctx.display_wp),
+        std::ref(capture_thread_ctx.reinit_event),
+        std::ref(*capture_thread_ctx.encoder_p)
+      };
+    } catch (const std::system_error &e) {
+      BOOST_LOG(error) << "Couldn't start asynchronous capture worker: "sv << e.what();
+      return -1;
+    }
 
     return 0;
   }
@@ -3020,11 +3025,20 @@ namespace video {
   }
 
   int start_capture_sync(capture_thread_sync_ctx_t &ctx) {
-    std::thread {&captureThreadSync}.detach();
+    try {
+      // Callers retain the context until their registrations have retired.
+      // The worker borrows it; it must not reacquire or prolong its own owner.
+      ctx.capture_thread = std::thread {captureThreadSync, std::ref(ctx)};
+    } catch (const std::system_error &e) {
+      BOOST_LOG(error) << "Couldn't start synchronous capture worker: "sv << e.what();
+      return -1;
+    }
     return 0;
   }
 
   void end_capture_sync(capture_thread_sync_ctx_t &ctx) {
+    ctx.encode_session_ctx_queue.stop();
+    ctx.capture_thread.join();
   }
 
   platf::mem_type_e map_base_dev_type(AVHWDeviceType type) {
