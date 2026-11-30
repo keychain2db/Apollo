@@ -4,6 +4,10 @@
  */
 #pragma once
 
+#ifdef SUNSHINE_TESTS
+  #include <functional>
+#endif
+
 // local includes
 #include "input.h"
 #include "platform/common.h"
@@ -346,6 +350,12 @@ namespace video {
     config_t config,
     void *channel_data
   );
+
+#ifdef SUNSHINE_TESTS
+  namespace testing {
+    packet_t run_encoder_probe(const std::function<int(int64_t, safe::mail_raw_t::queue_t<packet_t> &)> &encode_frame);
+  }
+#endif
 
   bool validate_encoder(encoder_t &encoder, bool expect_failure);
 

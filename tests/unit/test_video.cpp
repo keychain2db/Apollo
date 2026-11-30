@@ -4,7 +4,47 @@
  */
 #include "../tests_common.h"
 
+#include <chrono>
+
+#include <src/globals.h>
 #include <src/video.h>
+
+TEST(EncoderProbeTest, BoundsAnEncoderThatProducesNoPackets) {
+  int64_t submitted = 0;
+  const auto packet = video::testing::run_encoder_probe([&](int64_t frame, auto &) {
+    EXPECT_EQ(frame, ++submitted);
+    return 0;
+  });
+  EXPECT_FALSE(packet);
+  EXPECT_EQ(submitted, 120);
+}
+
+TEST(EncoderProbeTest, ReturnsImmediatelyOnEncoderError) {
+  int submitted = 0;
+  const auto packet = video::testing::run_encoder_probe([&](int64_t, auto &) {
+    ++submitted;
+    return -1;
+  });
+  EXPECT_FALSE(packet);
+  EXPECT_EQ(submitted, 1);
+}
+
+TEST(EncoderProbeTest, UsesOnlyItsOwnPackets) {
+  auto live = mail::man->queue<video::packet_t>(mail::video_packets);
+  live->raise(std::make_unique<video::packet_raw_generic>(std::vector<uint8_t> {1}, 42, true));
+  const auto packet = video::testing::run_encoder_probe([&](int64_t frame, auto &output) {
+    EXPECT_NE(output, live);
+    if (frame == 3) {
+      output->raise(std::make_unique<video::packet_raw_generic>(std::vector<uint8_t> {2}, frame, true));
+    }
+    return 0;
+  });
+  ASSERT_TRUE(packet);
+  EXPECT_EQ(packet->frame_index(), 3);
+  const auto live_packet = live->pop(std::chrono::milliseconds(0));
+  ASSERT_TRUE(live_packet);
+  EXPECT_EQ(live_packet->frame_index(), 42);
+}
 
 struct EncoderTest: PlatformTestSuite, testing::WithParamInterface<video::encoder_t *> {
   void SetUp() override {
