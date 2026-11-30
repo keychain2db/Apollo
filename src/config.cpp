@@ -495,6 +495,7 @@ namespace config {
 
     {},  // capture
     {},  // remoteidd_channel
+    {},  // remoteidd_display_binding
     {},  // encoder
     {},  // adapter_name
     {},  // output_name
@@ -1101,7 +1102,7 @@ namespace config {
     for (auto &[name, val] : vars) {
       // The runtime channel identifier is launch-scoped; never include it in
       // either the early config log or the delayed modified-config log.
-      if (name == "remoteidd_channel") {
+      if (name == "remoteidd_channel" || name == "remoteidd_display_binding") {
         continue;
       }
     #ifdef _WIN32
@@ -1188,6 +1189,7 @@ namespace config {
 
     string_f(vars, "capture", video.capture);
     string_f(vars, "remoteidd_channel", video.remoteidd_channel);
+    string_f(vars, "remoteidd_display_binding", video.remoteidd_display_binding);
     string_f(vars, "encoder", video.encoder);
     string_f(vars, "adapter_name", video.adapter_name);
     string_f(vars, "output_name", video.output_name);
@@ -1471,6 +1473,7 @@ namespace config {
       // RemoteIdd channel identifiers must be provisioned at launch, not loaded
       // from a previous session or mutable persistent configuration.
       vars.erase("remoteidd_channel");
+      vars.erase("remoteidd_display_binding");
 
       for (auto &[name, value] : cmd_vars) {
         vars.insert_or_assign(std::move(name), std::move(value));

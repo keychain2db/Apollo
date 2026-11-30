@@ -34,6 +34,9 @@ typedef enum _D3DKMT_GPU_PREFERENCE_QUERY_STATE: DWORD {
 #include "src/logging.h"
 #include "src/platform/common.h"
 #include "src/video.h"
+#ifdef APOLLO_REMOTEIDD
+  #include "remoteidd/WindowsDisplayBinding.h"
+#endif
 
 namespace platf {
   using namespace std::literals;
@@ -469,11 +472,64 @@ namespace platf::dxgi {
     auto adapter_name = from_utf8(config::video.adapter_name);
     auto output_name = from_utf8(display_name);
     const bool remoteidd = config::video.capture == "remoteidd";
-    if (remoteidd && (!config::video.external_display || output_name.empty() || adapter_name.empty())) {
-      return -1;
+#ifdef APOLLO_REMOTEIDD
+    std::optional<osms::ridd::DisplayBinding> admitted;
+    if (remoteidd) {
+      admitted = osms::ridd::ParseDisplayBinding(config::video.remoteidd_display_binding);
+      if (!config::video.external_display || !admitted || adapter_name.empty()) return -1;
+      const auto resolved = osms::ridd::ResolveDisplaySource(*admitted);
+      if (!resolved) {
+        BOOST_LOG(error) << "RemoteIdd: admitted display path unavailable or ambiguous";
+        return -1;
+      }
+      // Never use a configured display name or generic default in RemoteIdd mode.
+      output_name = *resolved;
     }
+#else
+    if (remoteidd) return -1;
+#endif
 
     adapter_t::pointer adapter_p;
+#ifdef APOLLO_REMOTEIDD
+    if (remoteidd) {
+      // An indirect display's DXGI output adapter and its actual render adapter
+      // need not be identical. Select each by its own authenticated identity.
+      unsigned output_matches = 0;
+      for (UINT x = 0;; ++x) {
+        dxgi::adapter_t candidate;
+        const HRESULT ar = factory->EnumAdapters1(x, &candidate);
+        if (ar == DXGI_ERROR_NOT_FOUND) break;
+        if (FAILED(ar)) return -1;
+        DXGI_ADAPTER_DESC1 ad{};
+        if (FAILED(candidate->GetDesc1(&ad))) return -1;
+        if (osms::ridd::LuidBits(ad.AdapterLuid) == admitted->RenderAdapter) {
+          if (adapter || (ad.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) || ad.Description != adapter_name) return -1;
+          candidate->AddRef();
+          adapter.reset(candidate.get());
+        }
+        for (UINT y = 0;; ++y) {
+          dxgi::output_t candidate_output;
+          const HRESULT orc = candidate->EnumOutputs(y, &candidate_output);
+          if (orc == DXGI_ERROR_NOT_FOUND) break;
+          if (FAILED(orc)) return -1;
+          DXGI_OUTPUT_DESC desc{};
+          if (FAILED(candidate_output->GetDesc(&desc))) return -1;
+          if (!desc.AttachedToDesktop || desc.DeviceName != output_name) continue;
+          if (++output_matches != 1 || desc.Rotation != DXGI_MODE_ROTATION_IDENTITY) return -1;
+          output = std::move(candidate_output);
+          width = width_before_rotation = desc.DesktopCoordinates.right - desc.DesktopCoordinates.left;
+          height = height_before_rotation = desc.DesktopCoordinates.bottom - desc.DesktopCoordinates.top;
+          if (width <= 0 || height <= 0) return -1;
+          offset_x = desc.DesktopCoordinates.left - GetSystemMetrics(SM_XVIRTUALSCREEN);
+          offset_y = desc.DesktopCoordinates.top - GetSystemMetrics(SM_YVIRTUALSCREEN);
+          display_rotation = desc.Rotation;
+        }
+      }
+      // A topology change between CCD and DXGI discovery must fail closed.
+      const auto confirmed = osms::ridd::ResolveDisplaySource(*admitted);
+      if (!adapter || !output || output_matches != 1 || !confirmed || *confirmed != output_name || !factory->IsCurrent()) return -1;
+    } else
+#endif
     for (int tries = 0; tries < 2; ++tries) {
       for (int x = 0; factory->EnumAdapters1(x, &adapter_p) != DXGI_ERROR_NOT_FOUND; ++x) {
         dxgi::adapter_t adapter_tmp {adapter_p};
@@ -1047,9 +1103,12 @@ namespace platf {
     if (config::video.capture == "remoteidd") {
 #ifdef APOLLO_REMOTEIDD
       if (hwdevice_type == mem_type_e::dxgi && config::video.external_display &&
-          !config::video.output_name.empty() && !config::video.adapter_name.empty() &&
-          osms::ridd::ValidChannelId(config::video.remoteidd_channel)) {
-        return {config::video.output_name};
+          !config::video.adapter_name.empty() && osms::ridd::ValidChannelId(config::video.remoteidd_channel)) {
+        const auto binding = osms::ridd::ParseDisplayBinding(config::video.remoteidd_display_binding);
+        if (binding) {
+          const auto name = osms::ridd::ResolveDisplaySource(*binding);
+          if (name) return {to_utf8(*name)};
+        }
       }
 #endif
       return {};

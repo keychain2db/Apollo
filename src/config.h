@@ -86,6 +86,7 @@ namespace config {
 
     std::string capture;
     std::string remoteidd_channel;  // Explicit producer-provisioned v3 channel ID.
+    std::string remoteidd_display_binding;  // Launch-scoped OS target and render adapter.
     std::string encoder;
     std::string adapter_name;
     std::string output_name;

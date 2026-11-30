@@ -1,6 +1,7 @@
 // Launch-scoped display and render identity. Kept independent of Windows for testing.
 #pragma once
 #include <cstdint>
+#include <cstddef>
 #include <optional>
 #include <string_view>
 #include <vector>
