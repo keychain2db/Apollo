@@ -1099,6 +1099,11 @@ namespace config {
 #endif
 
     for (auto &[name, val] : vars) {
+      // The runtime channel identifier is launch-scoped; never include it in
+      // either the early config log or the delayed modified-config log.
+      if (name == "remoteidd_channel") {
+        continue;
+      }
     #ifdef _WIN32
       BOOST_LOG(info) << "config: ["sv << name << "] -- ["sv << utf8ToAcp(val) << ']';
     #else
@@ -1463,6 +1468,9 @@ namespace config {
 
       // Read config file
       auto vars = parse_config(file_handler::read_file(sunshine.config_file.c_str()));
+      // RemoteIdd channel identifiers must be provisioned at launch, not loaded
+      // from a previous session or mutable persistent configuration.
+      vars.erase("remoteidd_channel");
 
       for (auto &[name, value] : cmd_vars) {
         vars.insert_or_assign(std::move(name), std::move(value));
