@@ -22,6 +22,14 @@ int main()
     const auto name = MakeTextureName(L"Global\\", TextureNonce{});
     std::transform(name.begin(), name.end(), frame.TextureName, [](wchar_t c) { return static_cast<char>(c); });
     assert(ValidNamedFrame(frame, L"Global\\"));
+    assert(IsNewNamedFrame(frame, 0));
+    assert(!IsNewNamedFrame(frame, 1));
+    assert(!IsNewNamedFrame(frame, 2));
+    auto next = frame; next.FrameId = 2;
+    assert(IsNewNamedFrame(next, 1));
+    next.FrameId = UINT64_MAX;
+    assert(IsNewNamedFrame(next, UINT64_MAX - 1));
+    assert(!IsNewNamedFrame(next, UINT64_MAX));
     assert(FrameTextureName(frame, L"Global\\") == name);
     auto hidden = frame; hidden.TextureName[name.size() + 1] = 'x';
     assert(!ValidNamedFrame(hidden, L"Global\\"));

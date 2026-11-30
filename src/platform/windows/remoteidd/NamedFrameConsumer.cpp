@@ -68,13 +68,14 @@ namespace osms::ridd
         // availability. The first frame can already be present at consumer open,
         // and a previous wait can consume the event before a busy mutex is acquired.
         NamedFrameInfo latest{};
-        if (Read(latest) && latest.FrameId != m_lastAcquiredFrame) return Wait::Frame;
+        if (Read(latest) && IsNewNamedFrame(latest, m_lastAcquiredFrame)) return Wait::Frame;
         switch (WaitForSingleObject(m_ready, timeout))
         {
         case WAIT_OBJECT_0:
             if (!Read(latest)) return Wait::Error;
-            return latest.FrameId != m_lastAcquiredFrame ? Wait::Frame : Wait::Timeout;
-        case WAIT_TIMEOUT: return Wait::Timeout;
+            return IsNewNamedFrame(latest, m_lastAcquiredFrame) ? Wait::Frame : Wait::Timeout;
+        case WAIT_TIMEOUT:
+            return Read(latest) && IsNewNamedFrame(latest, m_lastAcquiredFrame) ? Wait::Frame : Wait::Timeout;
         default: return Wait::Error;
         }
     }
@@ -93,18 +94,18 @@ namespace osms::ridd
         return true;
     }
 
-    bool NamedFrameConsumer::Acquire(DWORD timeout, ID3D11Texture2D** texture, NamedFrameInfo* info)
+    bool NamedFrameConsumer::Acquire(DWORD timeout, ID3D11Texture2D** texture, NamedFrameInfo* info, bool consume)
     {
         if (!texture || !info || m_held) return false;
         *texture = nullptr;
         NamedFrameInfo before{}, now{};
-        if (!Read(before) || !OpenTexture(before)) return false;
+        if (!Read(before) || !IsNewNamedFrame(before, m_lastAcquiredFrame) || !OpenTexture(before)) return false;
         const HRESULT hr = m_mutex->AcquireSync(0, timeout);
         if (hr == static_cast<HRESULT>(WAIT_ABANDONED))
         { m_mutex.Reset(); m_texture.Reset(); m_textureName.clear(); return false; }
         if (hr != S_OK) return false;
         m_held = true;
-        if (!Read(now) || !SameNamedTexture(before, now, m_ns)) { Release(); return false; }
+        if (!Read(now) || !IsNewNamedFrame(now, m_lastAcquiredFrame) || !SameNamedTexture(before, now, m_ns)) { Release(); return false; }
         D3D11_TEXTURE2D_DESC desc{};
         m_texture->GetDesc(&desc);
         LARGE_INTEGER qpc{};
@@ -113,7 +114,7 @@ namespace osms::ridd
             desc.MipLevels != 1 || desc.ArraySize != 1 || desc.SampleDesc.Count != 1)
         { Release(); return false; }
         *texture = m_texture.Get(); (*texture)->AddRef(); *info = now;
-        m_lastAcquiredFrame = now.FrameId;
+        if (consume) m_lastAcquiredFrame = now.FrameId;
         return true;
     }
 

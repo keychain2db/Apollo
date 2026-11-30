@@ -1725,7 +1725,7 @@ namespace platf::dxgi {
     if (!consumer->Open() || consumer->WaitFrame(1500) != osms::ridd::NamedFrameConsumer::Wait::Frame) return -1;
     texture2d_t texture;
     osms::ridd::NamedFrameInfo info {};
-    if (!consumer->Acquire(0, &texture, &info)) return -1;
+    if (!consumer->Acquire(0, &texture, &info, false)) return -1;
     auto release = util::fail_guard([&]() { consumer->Release(); });
     D3D11_TEXTURE2D_DESC desc {};
     texture->GetDesc(&desc);

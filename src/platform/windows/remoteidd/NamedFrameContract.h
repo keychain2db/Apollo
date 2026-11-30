@@ -80,6 +80,13 @@ namespace osms::ridd
             !FrameTextureNameView(frame, ns).empty();
     }
 
+    // Frame IDs increase over the lifetime of an admitted channel, even when
+    // its texture changes. A probe must not consume the first frame.
+    inline bool IsNewNamedFrame(const NamedFrameInfo& frame, uint64_t lastAcquired) noexcept
+    {
+        return frame.FrameId > lastAcquired;
+    }
+
     inline bool SameNamedTexture(const NamedFrameInfo& a, const NamedFrameInfo& b,
                                  std::wstring_view ns)
     {

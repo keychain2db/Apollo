@@ -19,7 +19,7 @@ namespace osms::ridd
         bool Open();
         void Close();
         Wait WaitFrame(DWORD timeout);
-        bool Acquire(DWORD timeout, ID3D11Texture2D** texture, NamedFrameInfo* info);
+        bool Acquire(DWORD timeout, ID3D11Texture2D** texture, NamedFrameInfo* info, bool consume = true);
         void Release();
     private:
         bool Read(NamedFrameInfo& frame) const;
