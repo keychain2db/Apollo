@@ -86,3 +86,73 @@ TEST_P(AudioTest, TestEncode) {
 TEST_P(AudioTest, TestEncodeDedicatedQueue) {
   TestEncodePath(true);
 }
+
+// Exercise the existing encoder worker directly without opening a microphone.
+namespace audio {
+  void encodeThread(std::shared_ptr<safe::queue_t<std::vector<float>>> samples,
+                    config_t config, void *channel_data,
+                    safe::mail_raw_t::queue_t<packet_t> output);
+}
+
+TEST(AudioEncoder, FailedInitializationRetiresOnlyLocalSamples) {
+  auto mailbox = std::make_shared<safe::mail_raw_t>();
+  auto output = mailbox->queue<packet_t>("audio-test-output");
+  auto samples = std::make_shared<safe::queue_t<std::vector<float>>>();
+  config_t config {};
+  config.packetDuration = 5;
+  config.channels = 2;
+  config.flags.set(config_t::CUSTOM_SURROUND_PARAMS);
+  // Zero streams is invalid for Opus. No capture device is required.
+  config.customStreamParams = {2, 0, 0, {0, 1}};
+  encodeThread(samples, config, nullptr, output);
+  EXPECT_FALSE(samples->running());
+  EXPECT_TRUE(output->running());
+  EXPECT_FALSE(output->peek());
+}
+
+TEST(AudioEncoder, RetiredOutputStopsLocalSamples) {
+  auto mailbox = std::make_shared<safe::mail_raw_t>();
+  auto output = mailbox->queue<packet_t>("audio-test-output");
+  auto samples = std::make_shared<safe::queue_t<std::vector<float>>>();
+  config_t config {};
+  config.packetDuration = 5;
+  config.channels = 2;
+  samples->raise(std::vector<float>(480));
+  output->stop();
+  encodeThread(samples, config, nullptr, output);
+  EXPECT_FALSE(samples->running());
+  EXPECT_FALSE(output->running());
+}
+
+TEST(AudioEncoder, EncodeFailureLeavesNativeOutputRunning) {
+  auto output = mail::man->queue<packet_t>(mail::audio_packets);
+  auto samples = std::make_shared<safe::queue_t<std::vector<float>>>();
+  config_t config {};
+  // Opus does not support 1 ms frames. Provide sufficient sample storage.
+  config.packetDuration = 1;
+  config.channels = 2;
+  samples->raise(std::vector<float>(96));
+  encodeThread(samples, config, nullptr, {});
+  EXPECT_FALSE(samples->running());
+  EXPECT_TRUE(output->running());
+  EXPECT_FALSE(output->peek());
+}
+
+TEST(AudioEncoder, NormalProducerRetirementLeavesOutputRunning) {
+  auto mailbox = std::make_shared<safe::mail_raw_t>();
+  auto output = mailbox->queue<packet_t>("audio-test-output");
+  auto samples = std::make_shared<safe::queue_t<std::vector<float>>>();
+  config_t config {};
+  config.packetDuration = 5;
+  config.channels = 2;
+  samples->raise(std::vector<float>(480));
+  std::thread worker {encodeThread, samples, config, nullptr, output};
+  auto packet = output->pop(2s);
+  samples->stop();
+  worker.join();
+  EXPECT_TRUE(packet);
+  if (packet) {
+    EXPECT_GT(packet->second.size(), 0u);
+  }
+  EXPECT_TRUE(output->running());
+}
