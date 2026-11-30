@@ -6,6 +6,7 @@
 
 // standard includes
 #include <functional>
+#include <span>
 
 // local includes
 #include "platform/common.h"
@@ -46,4 +47,10 @@ namespace input {
    * @return The major and minor axis pair.
    */
   std::pair<float, float> scale_client_contact_area(const std::pair<float, float> &val, uint16_t rotation, const std::pair<float, float> &scalar);
+#ifdef SUNSHINE_TESTS
+  namespace testing {
+    bool is_valid_input_packet(std::span<const std::uint8_t> packet);
+  }
+#endif
+
 }  // namespace input
