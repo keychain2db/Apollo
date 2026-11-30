@@ -1717,6 +1717,7 @@ namespace platf::dxgi {
 
 #ifdef APOLLO_REMOTEIDD
   bool display_remoteidd_vram_t::validate_binding() {
+    if (!device || FAILED(device->GetDeviceRemovedReason())) return false;
     const auto binding = osms::ridd::ParseDisplayBinding(config::video.remoteidd_display_binding);
     const auto source = binding ? osms::ridd::ResolveDisplaySource(*binding) : std::nullopt;
     DXGI_OUTPUT_DESC desc {};
@@ -1778,7 +1779,13 @@ namespace platf::dxgi {
     if (!destination.lock()) return capture_e::error;
     texture2d_t texture;
     osms::ridd::NamedFrameInfo info {};
-    if (!consumer->Acquire(0, &texture, &info)) return capture_e::timeout;
+    if (!consumer->Acquire(0, &texture, &info)) {
+      // A channel may be invalidated between WaitFrame and the mutex/slot
+      // check. Distinguish that from ordinary contention without blocking.
+      if (consumer->WaitFrame(0) == osms::ridd::NamedFrameConsumer::Wait::Error ||
+          FAILED(device->GetDeviceRemovedReason())) return capture_e::reinit;
+      return capture_e::timeout;
+    }
     auto release = util::fail_guard([&]() { consumer->Release(); });
     D3D11_TEXTURE2D_DESC desc {};
     texture->GetDesc(&desc);
