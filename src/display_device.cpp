@@ -706,7 +706,7 @@ namespace display_device {
     // An external session manager owns both topology and recovery. Do not touch its state.
     if (video_config.external_display) {
       DD_DATA.sm_instance = nullptr;
-      return nullptr;
+      return std::make_unique<platf::deinit_t>();
     }
     // We can support re-init without any issues, however we should make sure to clean up first!
     if (video_config.dd.configuration_option == config::video_t::dd_t::config_option_e::disabled) {
