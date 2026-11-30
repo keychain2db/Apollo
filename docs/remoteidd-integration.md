@@ -20,9 +20,11 @@ lifetime. They are not authorization credentials on their own.
   fall back to desktop duplication or WGC. SDR BGRA8 only.
 - `remoteidd_channel`: launch-scoped 32-character lowercase hexadecimal channel ID.
   Persistent values are discarded. The named-object ACL and bound session are required.
-- `remoteidd_display_binding`: launch-scoped `target-LUID:target-ID:render-LUID`, expressed
-  in fixed-width lowercase hexadecimal (16:8:16). The target ID may be zero. Both LUIDs
-  must be nonzero. Persistent values are discarded. This is not a bearer credential.
+- `remoteidd_display_binding`: launch-scoped `target-LUID:target-ID:render-LUID:container`, expressed
+  in fixed-width lowercase hexadecimal (16:8:16:32). The target ID may be zero. Both LUIDs
+  and the container must be nonzero. The final field is the raw 16-byte Windows GUID
+  layout (not a canonical textual GUID). Persistent values are discarded. This is not a
+  bearer credential.
 - `adapter_name`: additional explicit GPU description check for the qualification path.
   The driver-reported render LUID, not the description, selects the D3D device.
 
@@ -33,21 +35,33 @@ are rejected. The render adapter may be distinct from the adapter exposing the o
 Only connector 0 (the streaming display) may export a channel; additional
 Windows displays remain owned by the external desktop. The capture transport
 itself remains named-frame version 3; the orchestrator's driver
-monitor-target reply is separately versioned.
+monitor-target reply version 3 carries the per-arrival container identity. A different
+render GPU or monitor departure retires the streaming channel within the host logon grant until the host
+authorizes a fresh channel. Native desktop displays are not owned by Apollo.
 
 ## Qualification and known limitations
 
 Microsoft documents that QueryDisplayConfig and DisplayConfigGetDeviceInfo can return
-ERROR_ACCESS_DENIED from remote sessions. A Windows RDP seat may therefore fail this
-resolution path. This implementation deliberately does not guess an output name or
-query the physical console as a workaround. A separately authenticated session-local
-identity mechanism is needed if CCD is unavailable on the target Windows build.
+ERROR_ACCESS_DENIED from remote sessions. Only on explicit CCD access denial, the
+resolver now enumerates active monitor interfaces in the consumer's own session via
+EnumDisplayDevicesW (EDD_GET_DEVICE_INTERFACE_NAME), opens those interfaces with
+SetupAPI and compares the monitor devnode's ContainerId against the authenticated
+per-arrival GUID. Duplicate containers, cloned sources, missing interface metadata,
+mirroring and incomplete enumeration are rejected. A successful CCD query with a
+missing or ambiguous target does not trigger the alternative. No console query or
+friendly-name fallback is permitted. Whether RemoteIdd exposes the exact container
+property and an attached DXGI output inside RDP remains unverified; failure is expected
+if Windows does not expose these interfaces. Neither alternative changes the logon ACL
+or capture grant requirements.
 
 See Microsoft documentation:
 - https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-querydisplayconfig
 - https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-displayconfiggetdeviceinfo
 - https://learn.microsoft.com/windows-hardware/drivers/ddi/iddcx/ns-iddcx-idarg_out_monitorarrival
 - https://learn.microsoft.com/windows-hardware/drivers/ddi/iddcx/ns-iddcx-idarg_in_setswapchain
+- https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-enumdisplaydevicesw
+- https://learn.microsoft.com/windows-hardware/drivers/ddi/iddcx/ns-iddcx-iddcx_monitor_info
+- https://learn.microsoft.com/windows-hardware/drivers/install/devpkey-device-containerid
 
 Qualification requires real Windows tests for admission, protected resource access,
 active target resolution, separate render/output adapter selection, monitor hotplug,
