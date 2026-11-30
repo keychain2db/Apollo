@@ -57,16 +57,16 @@ namespace osms::ridd
         if (m_ready) { CloseHandle(m_ready); m_ready = nullptr; }
     }
 
-    NamedFrameConsumer::SlotRead NamedFrameConsumer::Read(NamedFrameInfo& frame) const
+    NamedFrameConsumer::SlotRead NamedFrameConsumer::Read(NamedFrameInfo& frame)
     {
         if (!m_slot || m_slot->Version != kNamedFrameVersion || m_slot->SessionId != m_session ||
             m_slot->MonitorIndex != kPrimaryCaptureConnector || m_slot->Reserved) return SlotRead::Invalid;
         if (!ReadNamedFrame(m_slot, frame)) return SlotRead::Busy;
         if (!m_lastObserved.FrameId && EmptyNamedFrame(frame)) return SlotRead::Empty;
-        if (ClassifyNamedFrame(frame, m_lastObserved, m_lastAcquiredFrame, m_ns) == NamedFrameAvailability::Invalid ||
-            (!m_rejectedTexture.empty() && FrameTextureNameView(frame, m_ns) == std::string_view(m_rejectedTexture)))
+        if (!m_rejectedTexture.empty() && FrameTextureNameView(frame, m_ns) == std::string_view(m_rejectedTexture))
             return SlotRead::Invalid;
-        return SlotRead::Valid;
+        return ObserveNamedFrame(frame, m_lastObserved, m_lastAcquiredFrame, m_ns) == NamedFrameAvailability::Invalid ?
+            SlotRead::Invalid : SlotRead::Valid;
     }
 
     NamedFrameConsumer::Wait NamedFrameConsumer::WaitFrame(DWORD timeout)
@@ -134,7 +134,6 @@ namespace osms::ridd
             desc.MipLevels != 1 || desc.ArraySize != 1 || desc.SampleDesc.Count != 1)
         { Release(); return false; }
         *texture = m_texture.Get(); (*texture)->AddRef(); *info = now;
-        m_lastObserved = now;
         if (consume) m_lastAcquiredFrame = now.FrameId;
         return true;
     }

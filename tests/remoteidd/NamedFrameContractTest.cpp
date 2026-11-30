@@ -58,6 +58,16 @@ int main()
     assert(!NamedFrameFollows(reused, frame, L"Global\\"));
     reused.FrameId++;
     assert(NamedFrameFollows(reused, frame, L"Global\\"));
+    // The wait/read path must remember a frame even if no texture is ever
+    // acquired. A cleared slot or rewritten identity is no longer startup.
+    NamedFrameInfo observed{};
+    assert(ObserveNamedFrame(frame, observed, 0, L"Global\\") == NamedFrameAvailability::Fresh);
+    assert(observed.FrameId == frame.FrameId);
+    assert(ObserveNamedFrame({}, observed, 0, L"Global\\") == NamedFrameAvailability::Invalid);
+    auto changed = frame; changed.Width++;
+    assert(ObserveNamedFrame(changed, observed, 0, L"Global\\") == NamedFrameAvailability::Invalid);
+    assert(observed.Width == frame.Width);
+    assert(ObserveNamedFrame(frame, observed, 1, L"Global\\") == NamedFrameAvailability::Idle);
     assert(EmptyNamedFrame({}));
     assert(!EmptyNamedFrame(frame));
     NamedFrameInfo malformed{}; malformed.TextureName[63] = 'x';

@@ -24,7 +24,7 @@ namespace osms::ridd
         bool Release();
     private:
         enum class SlotRead { Invalid, Empty, Busy, Valid };
-        SlotRead Read(NamedFrameInfo& frame) const;
+        SlotRead Read(NamedFrameInfo& frame);
         bool OpenTexture(const NamedFrameInfo& frame);
         void RejectTexture();
         Microsoft::WRL::ComPtr<ID3D11Device1> m_device;

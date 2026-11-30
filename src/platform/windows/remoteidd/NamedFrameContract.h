@@ -129,6 +129,16 @@ namespace osms::ridd
         return IsNewNamedFrame(frame, consumed) ? NamedFrameAvailability::Fresh : NamedFrameAvailability::Idle;
     }
 
+    // Observation of a stable valid descriptor is distinct from opening or
+    // consuming its GPU texture. Remember it even if the next acquire fails.
+    inline NamedFrameAvailability ObserveNamedFrame(const NamedFrameInfo& frame, NamedFrameInfo& observed,
+                                                     uint64_t consumed, std::wstring_view ns)
+    {
+        const auto result = ClassifyNamedFrame(frame, observed, consumed, ns);
+        if (result != NamedFrameAvailability::Invalid) observed = frame;
+        return result;
+    }
+
     // Bound repeated unsuccessful texture opens without delaying a newly
     // published resource name. Successful cached acquisitions do not use this.
     class NamedTextureOpenRetry
