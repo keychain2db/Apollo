@@ -56,7 +56,7 @@ if(NOT Boost_FOUND)
     set(BOOST_INCLUDE_LIBRARIES ${BOOST_COMPONENTS})
     set(BOOST_URL "https://github.com/boostorg/boost/releases/download/boost-${BOOST_VERSION}/boost-${BOOST_VERSION}-cmake.tar.xz")  # cmake-lint: disable=C0301
     set(BOOST_HASH "SHA256=67acec02d0d118b5de9eb441f5fb707b3a1cdd884be00ca24b9a73c995511f74")
-
+    find_package(Git REQUIRED)
     if(CMAKE_VERSION VERSION_LESS "3.24.0")
         FetchContent_Declare(
                 Boost
@@ -81,7 +81,66 @@ if(NOT Boost_FOUND)
         )
     endif()
 
-    FetchContent_MakeAvailable(Boost)
+    # Populate first so the pinned Boost.Locale source fix is applied before its CMake files are included.
+    cmake_policy(PUSH)
+    if(POLICY CMP0169)
+        cmake_policy(SET CMP0169 OLD)
+    endif()
+    FetchContent_GetProperties(Boost)
+    if(NOT boost_POPULATED)
+        FetchContent_Populate(Boost)
+    endif()
+    cmake_policy(POP)
+
+    set(BOOST_LOCALE_CMAKE "${boost_SOURCE_DIR}/libs/locale/CMakeLists.txt")
+    file(READ "${BOOST_LOCALE_CMAKE}" BOOST_LOCALE_CMAKE_CONTENT)
+    set(BOOST_LOCALE_FILTER "list(FILTER sources_inc EXCLUDE REGEX \"locale[.]hpp$\")")
+    string(FIND "${BOOST_LOCALE_CMAKE_CONTENT}" "${BOOST_LOCALE_FILTER}" BOOST_LOCALE_FILTER_OFFSET)
+    if(BOOST_LOCALE_FILTER_OFFSET EQUAL -1)
+        set(BOOST_LOCALE_SOURCE_FILTER "list(FILTER sources_inc EXCLUDE REGEX \"^src/\")")
+        string(FIND "${BOOST_LOCALE_CMAKE_CONTENT}" "${BOOST_LOCALE_SOURCE_FILTER}" BOOST_LOCALE_SOURCE_FILTER_OFFSET)
+        if(BOOST_LOCALE_SOURCE_FILTER_OFFSET EQUAL -1)
+            message(FATAL_ERROR "Pinned Boost.Locale source list has an unexpected structure.")
+        endif()
+        string(REPLACE "${BOOST_LOCALE_SOURCE_FILTER}"
+                "${BOOST_LOCALE_SOURCE_FILTER}\n${BOOST_LOCALE_FILTER}"
+                BOOST_LOCALE_CMAKE_CONTENT "${BOOST_LOCALE_CMAKE_CONTENT}")
+        string(FIND "${BOOST_LOCALE_CMAKE_CONTENT}" "${BOOST_LOCALE_FILTER}" BOOST_LOCALE_FILTER_OFFSET)
+        if(BOOST_LOCALE_FILTER_OFFSET EQUAL -1)
+            message(FATAL_ERROR "Failed to prepare the pinned Boost.Locale source-group filter.")
+        endif()
+        file(WRITE "${BOOST_LOCALE_CMAKE}" "${BOOST_LOCALE_CMAKE_CONTENT}")
+    endif()
+
+    if(NOT boost_SOURCE_DIR OR NOT EXISTS "${boost_SOURCE_DIR}/CMakeLists.txt")
+        message(FATAL_ERROR "Pinned Boost source was not populated before target configuration.")
+    endif()
+
+    # MakeAvailable skips adding a dependency already populated in this configure run.
+    # Recreate its find_package redirects before adding the prepared source directly.
+    if(CMAKE_VERSION VERSION_GREATER_EQUAL "3.24.0")
+        set(BOOST_REDIRECT_CONFIG "${CMAKE_FIND_PACKAGE_REDIRECTS_DIR}/boost-config.cmake")
+        set(BOOST_REDIRECT_VERSION "${CMAKE_FIND_PACKAGE_REDIRECTS_DIR}/boost-config-version.cmake")
+        if(NOT EXISTS "${BOOST_REDIRECT_CONFIG}")
+            file(WRITE "${BOOST_REDIRECT_CONFIG}"
+                    "include(\"${CMAKE_FIND_PACKAGE_REDIRECTS_DIR}/boost-extra.cmake\" OPTIONAL)\ninclude(\"${CMAKE_FIND_PACKAGE_REDIRECTS_DIR}/BoostExtra.cmake\" OPTIONAL)\n")
+        endif()
+        if(NOT EXISTS "${BOOST_REDIRECT_VERSION}")
+            file(WRITE "${BOOST_REDIRECT_VERSION}"
+                    "set(PACKAGE_VERSION \"${BOOST_VERSION}\")\nif(PACKAGE_FIND_VERSION VERSION_GREATER PACKAGE_VERSION)\n    set(PACKAGE_VERSION_COMPATIBLE FALSE)\nelse()\n    set(PACKAGE_VERSION_COMPATIBLE TRUE)\n    if(PACKAGE_FIND_VERSION VERSION_EQUAL PACKAGE_VERSION)\n        set(PACKAGE_VERSION_EXACT TRUE)\n    endif()\nendif()\n")
+        endif()
+    endif()
+
+    set(Boost_SOURCE_DIR "${boost_SOURCE_DIR}")
+    set(Boost_BINARY_DIR "${boost_BINARY_DIR}")
+    if(APPLE AND CMAKE_VERSION VERSION_GREATER_EQUAL "3.25.0")
+        add_subdirectory("${Boost_SOURCE_DIR}" "${Boost_BINARY_DIR}" SYSTEM)
+    else()
+        add_subdirectory("${Boost_SOURCE_DIR}" "${Boost_BINARY_DIR}")
+    endif()
+    if(NOT TARGET Boost::headers)
+        message(FATAL_ERROR "Pinned Boost source did not define the required Boost::headers target.")
+    endif()
     set(FETCH_CONTENT_BOOST_USED TRUE)
 
     set(Boost_FOUND TRUE)  # cmake-lint: disable=C0103
