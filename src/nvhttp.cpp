@@ -626,15 +626,19 @@ namespace nvhttp {
       }
       named_cert_p->cert = std::move(client.cert);
       named_cert_p->uuid = uuid_util::uuid_t::generate().string();
-      // If the device is the first one paired with the server, assign full permission.
-      if (client_root.named_devices.empty()) {
+      // Managed hosts can opt out of first-pair administrative privileges.
+      // Grant interactive streaming, but no clipboard, file transfer or server commands.
+      if (config::sunshine.restrict_new_clients) {
+        named_cert_p->perm = static_cast<PERM>(static_cast<uint32_t>(PERM::_all_inputs) |
+          static_cast<uint32_t>(PERM::_all_actions));
+      } else if (client_root.named_devices.empty()) {
         named_cert_p->perm = PERM::_all;
       } else {
         named_cert_p->perm = PERM::_default;
       }
 
       named_cert_p->enable_legacy_ordering = true;
-      named_cert_p->allow_client_commands = true;
+      named_cert_p->allow_client_commands = !config::sunshine.restrict_new_clients;
       named_cert_p->always_use_virtual_display = false;
 
       add_authorized_client(named_cert_p);

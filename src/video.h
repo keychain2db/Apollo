@@ -350,10 +350,13 @@ namespace video {
   extern bool last_encoder_probe_supported_ref_frames_invalidation;
   extern std::array<bool, 3> last_encoder_probe_supported_yuv444_for_codec;  // 0 - H.264, 1 - HEVC, 2 - AV1
 
+  // A non-null output belongs to the calling transport and is retained for capture.
+  // Omit it for the existing GameStream broadcast path.
   void capture(
     safe::mail_t mail,
     config_t config,
-    void *channel_data
+    void *channel_data,
+    safe::mail_raw_t::queue_t<packet_t> output = {}
   );
 
 #ifdef SUNSHINE_TESTS

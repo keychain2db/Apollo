@@ -11,6 +11,8 @@
 #include <functional>
 #include <map>
 #include <mutex>
+#include <optional>
+#include <utility>
 #include <vector>
 
 // local includes
@@ -68,10 +70,8 @@ namespace safe {
         return util::false_v<status_t>;
       }
 
-      while (!_status) {
-        if (!_continue || _cv.wait_for(ul, delay) == std::cv_status::timeout) {
-          return util::false_v<status_t>;
-        }
+      if (!_cv.wait_for(ul, delay, [&] { return !_continue || (bool) _status; }) || !_continue) {
+        return util::false_v<status_t>;
       }
 
       auto val = std::move(_status);
@@ -107,16 +107,15 @@ namespace safe {
         return util::false_v<status_t>;
       }
 
-      while (!_status) {
-        if (!_continue || _cv.wait_for(ul, delay) == std::cv_status::timeout) {
-          return util::false_v<status_t>;
-        }
+      if (!_cv.wait_for(ul, delay, [&] { return !_continue || (bool) _status; }) || !_continue) {
+        return util::false_v<status_t>;
       }
 
       return _status;
     }
 
     bool peek() {
+      std::lock_guard lg {_lock};
       return _continue && (bool) _status;
     }
 
@@ -137,6 +136,7 @@ namespace safe {
     }
 
     [[nodiscard]] bool running() const {
+      std::lock_guard lg {_lock};
       return _continue;
     }
 
@@ -145,7 +145,7 @@ namespace safe {
     status_t _status {util::false_v<status_t>};
 
     std::condition_variable _cv;
-    std::mutex _lock;
+    mutable std::mutex _lock;
   };
 
   template<class T>
@@ -275,7 +275,21 @@ namespace safe {
       _cv.notify_all();
     }
 
+    // Registration/control messages cannot be discarded to make room for a
+    // newer message. Reject admission instead, without changing media policy.
+    template<class... Args>
+    bool try_raise(Args &&...args) {
+      std::lock_guard lg {_lock};
+      if (!_continue || _queue.size() >= _max_elements) {
+        return false;
+      }
+      _queue.emplace_back(std::forward<Args>(args)...);
+      _cv.notify_all();
+      return true;
+    }
+
     bool peek() {
+      std::lock_guard lg {_lock};
       return _continue && !_queue.empty();
     }
 
@@ -287,10 +301,8 @@ namespace safe {
         return util::false_v<status_t>;
       }
 
-      while (_queue.empty()) {
-        if (!_continue || _cv.wait_for(ul, delay) == std::cv_status::timeout) {
-          return util::false_v<status_t>;
-        }
+      if (!_cv.wait_for(ul, delay, [&] { return !_continue || !_queue.empty(); }) || !_continue) {
+        return util::false_v<status_t>;
       }
 
       auto val = std::move(_queue.front());
@@ -333,6 +345,7 @@ namespace safe {
     }
 
     [[nodiscard]] bool running() const {
+      std::lock_guard lg {_lock};
       return _continue;
     }
 
@@ -340,7 +353,7 @@ namespace safe {
     bool _continue {true};
     std::uint32_t _max_elements;
 
-    std::mutex _lock;
+    mutable std::mutex _lock;
     std::condition_variable _cv;
 
     std::vector<T> _queue;
@@ -381,22 +394,18 @@ namespace safe {
       }
 
       ptr_t &operator=(const ptr_t &ptr) noexcept {
-        if (!ptr.owner) {
-          release();
-
-          return *this;
+        if (this != &ptr) {
+          ptr_t next {ptr};
+          *this = std::move(next);
         }
-
-        return *this = std::move(*ptr.owner->ref());
+        return *this;
       }
 
       ptr_t &operator=(ptr_t &&ptr) noexcept {
-        if (owner) {
+        if (this != &ptr) {
           release();
+          owner = std::exchange(ptr.owner, nullptr);
         }
-
-        std::swap(owner, ptr.owner);
-
         return *this;
       }
 
@@ -411,22 +420,25 @@ namespace safe {
       }
 
       void release() {
+        if (!owner) {
+          return;
+        }
         std::lock_guard lg {owner->_lock};
 
         if (!--owner->_count) {
           owner->_destruct(*get());
-          (*this)->~element_type();
+          owner->_object.reset();
         }
 
         owner = nullptr;
       }
 
       element_type *get() const {
-        return reinterpret_cast<element_type *>(owner->_object_buf.data());
+        return owner ? std::addressof(*owner->_object) : nullptr;
       }
 
       element_type *operator->() {
-        return reinterpret_cast<element_type *>(owner->_object_buf.data());
+        return get();
       }
     };
 
@@ -440,9 +452,19 @@ namespace safe {
       std::lock_guard lg {_lock};
 
       if (!_count) {
-        new (_object_buf.data()) element_type;
-        if (_construct(*reinterpret_cast<element_type *>(_object_buf.data()))) {
-          return ptr_t {nullptr};
+        _object.emplace();
+        try {
+          if (_construct(*_object)) {
+            // Failed starts have not acquired a reference. Destroy their RAII
+            // members before another caller retries initialization.
+            _object.reset();
+            return ptr_t {nullptr};
+          }
+        } catch (...) {
+          // Initialization callbacks must retire any workers they started
+          // before returning or throwing. Release the remaining RAII members.
+          _object.reset();
+          throw;
         }
       }
 
@@ -455,9 +477,9 @@ namespace safe {
     construct_f _construct;
     destruct_f _destruct;
 
-    std::array<std::uint8_t, sizeof(element_type)> _object_buf;
+    std::optional<element_type> _object;
 
-    std::uint32_t _count;
+    std::uint32_t _count = 0;
     std::mutex _lock;
   };
 
@@ -511,7 +533,12 @@ namespace safe {
 
       auto it = id_to_post.find(id);
       if (it != std::end(id_to_post)) {
-        return lock<event_t<T>>(it->second);
+        if (auto post = lock<event_t<T>>(it->second)) {
+          return post;
+        }
+        // The last strong reference may have been released while its destructor
+        // is waiting to clean up the mailbox. Never return an expired post.
+        id_to_post.erase(it);
       }
 
       auto post = std::make_shared<typename event_t<T>::element_type>(shared_from_this());
@@ -526,7 +553,10 @@ namespace safe {
 
       auto it = id_to_post.find(id);
       if (it != std::end(id_to_post)) {
-        return lock<queue_t<T>>(it->second);
+        if (auto post = lock<queue_t<T>>(it->second)) {
+          return post;
+        }
+        id_to_post.erase(it);
       }
 
       auto post = std::make_shared<typename queue_t<T>::element_type>(shared_from_this(), 32);
@@ -538,13 +568,11 @@ namespace safe {
     void cleanup() {
       std::lock_guard lg {mutex};
 
-      for (auto it = std::begin(id_to_post); it != std::end(id_to_post); ++it) {
-        auto &weak = it->second;
-
-        if (weak.expired()) {
-          id_to_post.erase(it);
-
-          return;
+      for (auto it = std::begin(id_to_post); it != std::end(id_to_post);) {
+        if (it->second.expired()) {
+          it = id_to_post.erase(it);
+        } else {
+          ++it;
         }
       }
     }

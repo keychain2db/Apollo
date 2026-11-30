@@ -52,8 +52,19 @@ file(GLOB_RECURSE TEST_SOURCES CONFIGURE_DEPENDS
         ${CMAKE_SOURCE_DIR}/tests/*.h
         ${CMAKE_SOURCE_DIR}/tests/*.cpp)
 
+# The RemoteIdd contract programs have their own main() and no Apollo runtime
+# dependency. Do not include them in the aggregate GoogleTest executable.
+list(FILTER TEST_SOURCES EXCLUDE REGEX "/remoteidd/")
+add_subdirectory(remoteidd)
+
 set(SUNSHINE_SOURCES
         ${SUNSHINE_TARGET_FILES})
+
+# Compile the original WebRTC wire-format code in the test target during
+# the protocol port. Runtime wiring needs separate listener and pairing review.
+list(APPEND TEST_SOURCES
+        "${CMAKE_SOURCE_DIR}/src/webrtc/protocol.cpp"
+        "${CMAKE_SOURCE_DIR}/src/webrtc/sdp.cpp")
 
 # remove main.cpp from the list of sources
 list(REMOVE_ITEM SUNSHINE_SOURCES ${CMAKE_SOURCE_DIR}/src/main.cpp)
@@ -69,6 +80,7 @@ set(INTEGRATION_TEST_FILES
     "src/config.cpp"
     "src_assets/common/assets/web/config.html"
     "docs/configuration.md"
+    "docs/remoteidd-integration.md"
     "src_assets/common/assets/web/public/assets/locale/en.json"
     "src_assets/common/assets/web/configs/tabs/General.vue"
     "src_assets/linux/misc/60-sunshine.rules"

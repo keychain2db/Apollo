@@ -6,6 +6,7 @@
 #include <atomic>
 #include <bitset>
 #include <list>
+#include <system_error>
 #include <thread>
 
 // lib includes
@@ -467,6 +468,7 @@ namespace video {
 
   struct capture_thread_sync_ctx_t {
     encode_session_ctx_queue_t encode_session_ctx_queue {30};
+    std::thread capture_thread;
   };
 
   int start_capture_sync(capture_thread_sync_ctx_t &ctx);
@@ -1172,6 +1174,9 @@ namespace video {
       // Get all the monitor names now, rather than at boot, to
       // get the most up-to-date list available monitors
       refresh_displays(encoder.platform_formats->dev_type, display_names, display_p);
+      if (display_p < 0 || static_cast<size_t>(display_p) >= display_names.size()) {
+        return;
+      }
       disp = platf::display(encoder.platform_formats->dev_type, display_names[display_p], capture_ctxs.front().config);
       if (disp) {
         proc::proc.display_name = display_names[display_p];
@@ -1305,7 +1310,11 @@ namespace video {
         }
 
         while (capture_ctx_queue->peek()) {
-          capture_ctxs.emplace_back(std::move(*capture_ctx_queue->pop()));
+          auto pending = capture_ctx_queue->pop(0ms);
+          if (!pending) {
+            return false;
+          }
+          capture_ctxs.emplace_back(std::move(*pending));
         }
 
         if (switch_display_event->peek()) {
@@ -1337,7 +1346,7 @@ namespace video {
             // display_wp is modified in this thread only
             // Wait for the other shared_ptr's of display to be destroyed.
             // New displays will only be created in this thread.
-            while (display_wp->use_count() != 1) {
+            while (capture_ctx_queue->running() && display_wp->use_count() != 1) {
               // Free images that weren't consumed by the encoders. These can reference the display and prevent
               // the ref count from reaching 1. We do this here rather than on the encoder thread to avoid race
               // conditions where the encoding loop might free a good frame after reinitializing if we capture
@@ -1355,7 +1364,17 @@ namespace video {
                 ++capture_ctx;
               });
 
+              if (capture_ctxs.empty()) {
+                return;
+              }
               std::this_thread::sleep_for(20ms);
+            }
+
+            // A retired queue or an empty registration list cannot authorize a
+            // new capture attempt. In particular, do not wait indefinitely for
+            // an asynchronous encoder teardown to release its display.
+            if (!capture_ctx_queue->running() || capture_ctxs.empty()) {
+              return;
             }
 
             while (capture_ctx_queue->running()) {
@@ -1367,8 +1386,14 @@ namespace video {
               refresh_displays(encoder.platform_formats->dev_type, display_names, display_p, proc::proc.display_name);
 
               // Process any pending display switch with the new list of displays
-              if (switch_display_event->peek()) {
-                display_p = std::clamp(*switch_display_event->pop(), 0, (int) display_names.size() - 1);
+              if (display_names.empty()) {
+                return;
+              }
+              if (auto requested = switch_display_event->pop(0ms)) {
+                display_p = std::clamp(*requested, 0, (int) display_names.size() - 1);
+              }
+              if (display_p < 0 || static_cast<size_t>(display_p) >= display_names.size()) {
+                return;
               }
 
               // reset_display() will sleep between retries
@@ -1897,7 +1922,8 @@ namespace video {
     std::unique_ptr<platf::encode_device_t> encode_device,
     safe::signal_t &reinit_event,
     const encoder_t &encoder,
-    void *channel_data
+    void *channel_data,
+    const safe::mail_raw_t::queue_t<packet_t> &output
   ) {
     auto session = make_encode_session(disp.get(), encoder, config, disp->width, disp->height, std::move(encode_device));
     if (!session) {
@@ -1931,7 +1957,7 @@ namespace video {
     BOOST_LOG(info) << "Encoding Frame threshold: "sv << encode_frame_threshold;
 
     auto shutdown_event = mail->event<bool>(mail::shutdown);
-    auto packets = mail::man->queue<packet_t>(mail::video_packets);
+    auto packets = output ? output : mail::man->queue<packet_t>(mail::video_packets);
     auto idr_events = mail->event<bool>(mail::idr);
     auto invalidate_ref_frames_events = mail->event<std::pair<int64_t, int64_t>>(mail::invalidate_ref_frames);
 
@@ -2191,8 +2217,14 @@ namespace video {
       refresh_displays(encoder.platform_formats->dev_type, display_names, display_p);
 
       // Process any pending display switch with the new list of displays
-      if (switch_display_event->peek()) {
-        display_p = std::clamp(*switch_display_event->pop(), 0, (int) display_names.size() - 1);
+      if (display_names.empty()) {
+        return encode_e::error;
+      }
+      if (auto requested = switch_display_event->pop(0ms)) {
+        display_p = std::clamp(*requested, 0, (int) display_names.size() - 1);
+      }
+      if (display_p < 0 || static_cast<size_t>(display_p) >= display_names.size()) {
+        return encode_e::error;
       }
 
       // reset_display() will sleep between retries
@@ -2316,12 +2348,10 @@ namespace video {
     return encode_e::ok;
   }
 
-  void captureThreadSync() {
-    auto ref = capture_thread_sync.ref();
-
+  void captureThreadSync(capture_thread_sync_ctx_t &owner) {
     std::vector<std::unique_ptr<sync_session_ctx_t>> synced_session_ctxs;
 
-    auto &ctx = ref->encode_session_ctx_queue;
+    auto &ctx = owner.encode_session_ctx_queue;
     auto lg = util::fail_guard([&]() {
       ctx.stop();
 
@@ -2347,7 +2377,8 @@ namespace video {
   void capture_async(
     safe::mail_t mail,
     config_t &config,
-    void *channel_data
+    void *channel_data,
+    const safe::mail_raw_t::queue_t<packet_t> &output
   ) {
     auto shutdown_event = mail->event<bool>(mail::shutdown);
 
@@ -2362,9 +2393,8 @@ namespace video {
       return;
     }
 
-    ref->capture_ctx_queue->raise(capture_ctx_t {images, config});
-
-    if (!ref->capture_ctx_queue->running()) {
+    if (!ref->capture_ctx_queue->try_raise(capture_ctx_t {images, config})) {
+      BOOST_LOG(warning) << "Capture registration queue unavailable"sv;
       return;
     }
 
@@ -2386,11 +2416,12 @@ namespace video {
       std::shared_ptr<platf::display_t> display;
       {
         auto lg = ref->display_wp.lock();
-        if (ref->display_wp->expired()) {
-          continue;
-        }
-
         display = ref->display_wp->lock();
+      }
+      if (!display) {
+        // Do not spin while the capture worker is starting or recovering.
+        std::this_thread::sleep_for(20ms);
+        continue;
       }
 
       auto &encoder = *chosen_encoder;
@@ -2423,7 +2454,8 @@ namespace video {
         std::move(encode_device),
         ref->reinit_event,
         *ref->encoder_p,
-        channel_data
+        channel_data,
+        output
       );
     }
   }
@@ -2431,29 +2463,35 @@ namespace video {
   void capture(
     safe::mail_t mail,
     config_t config,
-    void *channel_data
+    void *channel_data,
+    safe::mail_raw_t::queue_t<packet_t> output
   ) {
     auto idr_events = mail->event<bool>(mail::idr);
 
     idr_events->raise(true);
     if (chosen_encoder->flags & PARALLEL_ENCODING) {
-      capture_async(std::move(mail), config, channel_data);
+      capture_async(std::move(mail), config, channel_data, output);
     } else {
       safe::signal_t join_event;
+      auto shutdown_event = mail->event<bool>(mail::shutdown);
       auto ref = capture_thread_sync.ref();
-      ref->encode_session_ctx_queue.raise(sync_session_ctx_t {
+      if (!ref || !ref->encode_session_ctx_queue.try_raise(sync_session_ctx_t {
         &join_event,
-        mail->event<bool>(mail::shutdown),
-        mail::man->queue<packet_t>(mail::video_packets),
+        shutdown_event,
+        output ? output : mail::man->queue<packet_t>(mail::video_packets),
         std::move(idr_events),
         mail->event<hdr_info_t>(mail::hdr),
         mail->event<input::touch_port_t>(mail::touch_port),
         config,
         1,
         channel_data,
-      });
+      })) {
+        BOOST_LOG(warning) << "Encoder registration queue unavailable"sv;
+        shutdown_event->raise(true);
+        return;
+      }
 
-      // Wait for join signal
+      // Wait for join signal only after the worker owns the registration.
       join_event.view();
     }
   }
@@ -3004,13 +3042,18 @@ namespace video {
 
     capture_thread_ctx.capture_ctx_queue = std::make_shared<safe::queue_t<capture_ctx_t>>(30);
 
-    capture_thread_ctx.capture_thread = std::thread {
-      captureThread,
-      capture_thread_ctx.capture_ctx_queue,
-      std::ref(capture_thread_ctx.display_wp),
-      std::ref(capture_thread_ctx.reinit_event),
-      std::ref(*capture_thread_ctx.encoder_p)
-    };
+    try {
+      capture_thread_ctx.capture_thread = std::thread {
+        captureThread,
+        capture_thread_ctx.capture_ctx_queue,
+        std::ref(capture_thread_ctx.display_wp),
+        std::ref(capture_thread_ctx.reinit_event),
+        std::ref(*capture_thread_ctx.encoder_p)
+      };
+    } catch (const std::system_error &e) {
+      BOOST_LOG(error) << "Couldn't start asynchronous capture worker: "sv << e.what();
+      return -1;
+    }
 
     return 0;
   }
@@ -3022,11 +3065,20 @@ namespace video {
   }
 
   int start_capture_sync(capture_thread_sync_ctx_t &ctx) {
-    std::thread {&captureThreadSync}.detach();
+    try {
+      // Callers retain the context until their registrations have retired.
+      // The worker borrows it; it must not reacquire or prolong its own owner.
+      ctx.capture_thread = std::thread {captureThreadSync, std::ref(ctx)};
+    } catch (const std::system_error &e) {
+      BOOST_LOG(error) << "Couldn't start synchronous capture worker: "sv << e.what();
+      return -1;
+    }
     return 0;
   }
 
   void end_capture_sync(capture_thread_sync_ctx_t &ctx) {
+    ctx.encode_session_ctx_queue.stop();
+    ctx.capture_thread.join();
   }
 
   platf::mem_type_e map_base_dev_type(AVHWDeviceType type) {

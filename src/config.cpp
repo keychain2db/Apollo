@@ -438,6 +438,7 @@ namespace config {
 
   video_t video {
     false, // headless_mode
+    false, // external_display
     true, // limit_framerate
     false, // double_refreshrate
 
@@ -493,6 +494,8 @@ namespace config {
     },  // vaapi
 
     {},  // capture
+    {},  // remoteidd_channel
+    {},  // remoteidd_display_binding
     {},  // encoder
     {},  // adapter_name
     {},  // output_name
@@ -581,6 +584,7 @@ namespace config {
   sunshine_t sunshine {
     false, // hide_tray_controls
     true, // enable_pairing
+    false, // restrict_new_clients
     true, // enable_discovery
     false, // envvar_compatibility_mode
     "en",  // locale
@@ -1096,6 +1100,11 @@ namespace config {
 #endif
 
     for (auto &[name, val] : vars) {
+      // The runtime channel identifier is launch-scoped; never include it in
+      // either the early config log or the delayed modified-config log.
+      if (name == "remoteidd_channel" || name == "remoteidd_display_binding") {
+        continue;
+      }
     #ifdef _WIN32
       BOOST_LOG(info) << "config: ["sv << name << "] -- ["sv << utf8ToAcp(val) << ']';
     #else
@@ -1105,6 +1114,7 @@ namespace config {
     }
 
     bool_f(vars, "headless_mode", video.headless_mode);
+    bool_f(vars, "external_display", video.external_display);
     bool_f(vars, "limit_framerate", video.limit_framerate);
     bool_f(vars, "double_refreshrate", video.double_refreshrate);
     int_f(vars, "qp", video.qp);
@@ -1178,6 +1188,8 @@ namespace config {
     bool_f(vars, "vaapi_strict_rc_buffer", video.vaapi.strict_rc_buffer);
 
     string_f(vars, "capture", video.capture);
+    string_f(vars, "remoteidd_channel", video.remoteidd_channel);
+    string_f(vars, "remoteidd_display_binding", video.remoteidd_display_binding);
     string_f(vars, "encoder", video.encoder);
     string_f(vars, "adapter_name", video.adapter_name);
     string_f(vars, "output_name", video.output_name);
@@ -1296,6 +1308,7 @@ namespace config {
     bool_f(vars, "system_tray", sunshine.system_tray);
     bool_f(vars, "hide_tray_controls", sunshine.hide_tray_controls);
     bool_f(vars, "enable_pairing", sunshine.enable_pairing);
+    bool_f(vars, "restrict_new_clients", sunshine.restrict_new_clients);
     bool_f(vars, "enable_discovery", sunshine.enable_discovery);
     bool_f(vars, "envvar_compatibility_mode", sunshine.envvar_compatibility_mode);
     bool_f(vars, "notify_pre_releases", sunshine.notify_pre_releases);
@@ -1457,6 +1470,10 @@ namespace config {
 
       // Read config file
       auto vars = parse_config(file_handler::read_file(sunshine.config_file.c_str()));
+      // RemoteIdd channel identifiers must be provisioned at launch, not loaded
+      // from a previous session or mutable persistent configuration.
+      vars.erase("remoteidd_channel");
+      vars.erase("remoteidd_display_binding");
 
       for (auto &[name, value] : cmd_vars) {
         vars.insert_or_assign(std::move(name), std::move(value));

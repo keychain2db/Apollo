@@ -3,6 +3,7 @@
  * @brief Definitions for audio capture and encoding.
  */
 // standard includes
+#include <system_error>
 #include <thread>
 
 // lib includes
@@ -83,8 +84,12 @@ namespace audio {
     },
   };
 
-  void encodeThread(sample_queue_t samples, config_t config, void *channel_data) {
-    auto packets = mail::man->queue<packet_t>(mail::audio_packets);
+  void encodeThread(sample_queue_t samples, config_t config, void *channel_data,
+                    safe::mail_raw_t::queue_t<packet_t> output) try {
+    // An encoder owns its sample queue, not the transport's packet queue.
+    // Retire only this producer on failure or normal exit.
+    auto retire_samples = util::fail_guard([&]() { samples->stop(); });
+    auto packets = output ? std::move(output) : mail::man->queue<packet_t>(mail::audio_packets);
     auto stream = stream_configs[map_stream(config.channels, config.flags[config_t::HIGH_QUALITY])];
     if (config.flags[config_t::CUSTOM_SURROUND_PARAMS]) {
       apply_surround_params(stream, config.customStreamParams);
@@ -93,6 +98,7 @@ namespace audio {
     // Encoding takes place on this thread
     platf::adjust_thread_priority(platf::thread_priority_e::high);
 
+    int opus_status = OPUS_OK;
     opus_t opus {opus_multistream_encoder_create(
       stream.sampleRate,
       stream.channelCount,
@@ -100,11 +106,18 @@ namespace audio {
       stream.coupledStreams,
       stream.mapping,
       OPUS_APPLICATION_RESTRICTED_LOWDELAY,
-      nullptr
+      &opus_status
     )};
+    if (!opus || opus_status != OPUS_OK) {
+      BOOST_LOG(error) << "Couldn't initialize audio encoder: "sv << opus_strerror(opus_status);
+      return;
+    }
 
-    opus_multistream_encoder_ctl(opus.get(), OPUS_SET_BITRATE(stream.bitrate));
-    opus_multistream_encoder_ctl(opus.get(), OPUS_SET_VBR(0));
+    if ((opus_status = opus_multistream_encoder_ctl(opus.get(), OPUS_SET_BITRATE(stream.bitrate))) != OPUS_OK ||
+        (opus_status = opus_multistream_encoder_ctl(opus.get(), OPUS_SET_VBR(0))) != OPUS_OK) {
+      BOOST_LOG(error) << "Couldn't configure audio encoder: "sv << opus_strerror(opus_status);
+      return;
+    }
 
     BOOST_LOG(info) << "Opus initialized: "sv << stream.sampleRate / 1000 << " kHz, "sv
                     << stream.channelCount << " channels, "sv
@@ -112,22 +125,28 @@ namespace audio {
 
     auto frame_size = config.packetDuration * stream.sampleRate / 1000;
     while (auto sample = samples->pop()) {
+      if (!packets->running()) {
+        return;
+      }
       buffer_t packet {1400};
 
       int bytes = opus_multistream_encode_float(opus.get(), sample->data(), frame_size, std::begin(packet), packet.size());
       if (bytes < 0) {
         BOOST_LOG(error) << "Couldn't encode audio: "sv << opus_strerror(bytes);
-        packets->stop();
-
         return;
       }
 
       packet.fake_resize(bytes);
       packets->raise(channel_data, std::move(packet));
     }
+  } catch (const std::exception &e) {
+    BOOST_LOG(error) << "Audio encoder worker failed: "sv << e.what();
+  } catch (...) {
+    BOOST_LOG(error) << "Audio encoder worker failed with an unknown exception"sv;
   }
 
-  void capture(safe::mail_t mail, config_t config, void *channel_data) {
+  void capture(safe::mail_t mail, config_t config, void *channel_data,
+               safe::mail_raw_t::queue_t<packet_t> output) {
     auto shutdown_event = mail->event<bool>(mail::shutdown);
     if (!config::audio.stream || config.input_only) {
       shutdown_event->view();
@@ -201,14 +220,19 @@ namespace audio {
       return;
     }
 
-    // Audio is initialized, so we don't want to print the failure message
-    init_failure_fg.disable();
-
     // Capture takes place on this thread
     platf::adjust_thread_priority(platf::thread_priority_e::critical);
 
     auto samples = std::make_shared<sample_queue_t::element_type>(30);
-    std::thread thread {encodeThread, samples, config, channel_data};
+    std::thread thread;
+    try {
+      thread = std::thread {encodeThread, samples, config, channel_data, std::move(output)};
+    } catch (const std::system_error &e) {
+      BOOST_LOG(error) << "Couldn't start audio encoder: "sv << e.what();
+      return;
+    }
+    // Keep the existing video-only behavior for failed worker creation.
+    init_failure_fg.disable();
 
     auto fg = util::fail_guard([&]() {
       samples->stop();
@@ -219,7 +243,7 @@ namespace audio {
 
     int samples_per_frame = frame_size * stream.channelCount;
 
-    while (!shutdown_event->peek()) {
+    while (!shutdown_event->peek() && samples->running()) {
       std::vector<float> sample_buffer;
       sample_buffer.resize(samples_per_frame);
 
@@ -238,7 +262,10 @@ namespace audio {
               if (!mic) {
                 BOOST_LOG(warning) << "Couldn't re-initialize audio input"sv;
               }
-            } while (!mic && !shutdown_event->view(5s));
+            } while (!mic && samples->running() && !shutdown_event->view(5s));
+            if (!mic) {
+              return;
+            }
           }
 
           continue;
