@@ -703,6 +703,11 @@ namespace display_device {
 
   std::unique_ptr<platf::deinit_t> init(const std::filesystem::path &persistence_filepath, const config::video_t &video_config) {
     std::lock_guard lock {DD_DATA.mutex};
+    // An external session manager owns both topology and recovery. Do not touch its state.
+    if (video_config.external_display) {
+      DD_DATA.sm_instance = nullptr;
+      return nullptr;
+    }
     // We can support re-init without any issues, however we should make sure to clean up first!
     if (video_config.dd.configuration_option == config::video_t::dd_t::config_option_e::disabled) {
       if (!persistence_filepath.empty() && std::filesystem::exists(persistence_filepath)) {
@@ -781,6 +786,9 @@ namespace display_device {
   }
 
   void configure_display(const config::video_t &video_config, const rtsp_stream::launch_session_t &session) {
+    if (video_config.external_display) {
+      return;
+    }
     const auto result { parse_configuration(video_config, session) };
     if (const auto *parsed_config { std::get_if<SingleDisplayConfiguration>(&result) }; parsed_config) {
       configure_display(*parsed_config);

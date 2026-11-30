@@ -438,6 +438,7 @@ namespace config {
 
   video_t video {
     false, // headless_mode
+    false, // external_display
     true, // limit_framerate
     false, // double_refreshrate
 
@@ -1105,6 +1106,7 @@ namespace config {
     }
 
     bool_f(vars, "headless_mode", video.headless_mode);
+    bool_f(vars, "external_display", video.external_display);
     bool_f(vars, "limit_framerate", video.limit_framerate);
     bool_f(vars, "double_refreshrate", video.double_refreshrate);
     int_f(vars, "qp", video.qp);

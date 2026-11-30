@@ -21,6 +21,7 @@ namespace config {
 
   struct video_t {
     bool headless_mode;
+    bool external_display;  // Display topology is owned by an external session manager.
     bool limit_framerate;
     bool double_refreshrate;
     // ffmpeg params
