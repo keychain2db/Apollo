@@ -121,8 +121,9 @@ a `std::bad_weak_ptr` regression that crashes Node during process init (see
 toolchain trail). The official MSVC-built Node.js isn't affected.
 
 Make sure `node.exe` is on `PATH` before running `cmake` — the `web-ui` CMake target
-invokes `npm install` via `find_program(NPM npm)`, so the official Node's `npm` must be
-visible to CMake.
+invokes `npm ci` via `find_program(NPM npm)`, so the official Node's `npm` must be
+visible to CMake. When changing npm dependencies, update both `package.json` and
+the committed `package-lock.json`.
 
 ### Clone
 Ensure [git](https://git-scm.com) is installed on your system, then clone the repository using the following command:
