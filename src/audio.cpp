@@ -98,7 +98,7 @@ namespace audio {
     // Encoding takes place on this thread
     platf::adjust_thread_priority(platf::thread_priority_e::high);
 
-    int error = OPUS_OK;
+    int opus_status = OPUS_OK;
     opus_t opus {opus_multistream_encoder_create(
       stream.sampleRate,
       stream.channelCount,
@@ -106,16 +106,16 @@ namespace audio {
       stream.coupledStreams,
       stream.mapping,
       OPUS_APPLICATION_RESTRICTED_LOWDELAY,
-      &error
+      &opus_status
     )};
-    if (!opus || error != OPUS_OK) {
-      BOOST_LOG(error) << "Couldn't initialize audio encoder: "sv << opus_strerror(error);
+    if (!opus || opus_status != OPUS_OK) {
+      BOOST_LOG(error) << "Couldn't initialize audio encoder: "sv << opus_strerror(opus_status);
       return;
     }
 
-    if ((error = opus_multistream_encoder_ctl(opus.get(), OPUS_SET_BITRATE(stream.bitrate))) != OPUS_OK ||
-        (error = opus_multistream_encoder_ctl(opus.get(), OPUS_SET_VBR(0))) != OPUS_OK) {
-      BOOST_LOG(error) << "Couldn't configure audio encoder: "sv << opus_strerror(error);
+    if ((opus_status = opus_multistream_encoder_ctl(opus.get(), OPUS_SET_BITRATE(stream.bitrate))) != OPUS_OK ||
+        (opus_status = opus_multistream_encoder_ctl(opus.get(), OPUS_SET_VBR(0))) != OPUS_OK) {
+      BOOST_LOG(error) << "Couldn't configure audio encoder: "sv << opus_strerror(opus_status);
       return;
     }
 
