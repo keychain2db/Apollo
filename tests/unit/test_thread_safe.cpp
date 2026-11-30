@@ -112,3 +112,47 @@ TEST(ThreadSafe, MediaQueueRetainsExistingOverflowPolicy) {
   EXPECT_EQ(queue.pop(0ms), std::optional<int>(3));
   EXPECT_FALSE(queue.pop(0ms));
 }
+
+TEST(ThreadSafe, SharedContextFailedStartReleasesMembers) {
+  struct alignas(64) Context {
+    std::shared_ptr<int> resource;
+  };
+  auto resource = std::make_shared<int>(42);
+  int starts = 0, stops = 0;
+  auto shared = safe::make_shared<Context>([&](Context &ctx) {
+    EXPECT_EQ(reinterpret_cast<std::uintptr_t>(&ctx) % alignof(Context), 0u);
+    ctx.resource = resource;
+    return ++starts == 1 ? -1 : 0;
+  }, [&](Context &) { ++stops; });
+  EXPECT_FALSE(shared.ref());
+  EXPECT_EQ(resource.use_count(), 1);
+  EXPECT_EQ(stops, 0);
+  auto first = shared.ref();
+  ASSERT_TRUE(first);
+  EXPECT_EQ(resource.use_count(), 2);
+  decltype(first) second;
+  second = first;
+  EXPECT_EQ(second.get(), first.get());
+  first.release();
+  first.release();
+  EXPECT_EQ(stops, 0);
+  EXPECT_EQ(*second->resource, 42);
+  second.release();
+  EXPECT_EQ(stops, 1);
+  EXPECT_EQ(resource.use_count(), 1);
+  EXPECT_EQ(starts, 2);
+}
+
+TEST(ThreadSafe, SharedContextAssignmentRetiresPreviousOwner) {
+  int stops = 0;
+  auto a = safe::make_shared<int>([](int &v) { v = 1; return 0; }, [&](int &) { ++stops; });
+  auto b = safe::make_shared<int>([](int &v) { v = 2; return 0; }, [&](int &) { ++stops; });
+  auto first = a.ref();
+  auto second = b.ref();
+  first = second;
+  EXPECT_EQ(stops, 1);
+  EXPECT_EQ(first.get(), second.get());
+  first.release();
+  second.release();
+  EXPECT_EQ(stops, 2);
+}

@@ -11,6 +11,8 @@
 #include <functional>
 #include <map>
 #include <mutex>
+#include <optional>
+#include <utility>
 #include <vector>
 
 // local includes
@@ -392,22 +394,18 @@ namespace safe {
       }
 
       ptr_t &operator=(const ptr_t &ptr) noexcept {
-        if (!ptr.owner) {
-          release();
-
-          return *this;
+        if (this != &ptr) {
+          ptr_t next {ptr};
+          *this = std::move(next);
         }
-
-        return *this = std::move(*ptr.owner->ref());
+        return *this;
       }
 
       ptr_t &operator=(ptr_t &&ptr) noexcept {
-        if (owner) {
+        if (this != &ptr) {
           release();
+          owner = std::exchange(ptr.owner, nullptr);
         }
-
-        std::swap(owner, ptr.owner);
-
         return *this;
       }
 
@@ -422,22 +420,25 @@ namespace safe {
       }
 
       void release() {
+        if (!owner) {
+          return;
+        }
         std::lock_guard lg {owner->_lock};
 
         if (!--owner->_count) {
           owner->_destruct(*get());
-          (*this)->~element_type();
+          owner->_object.reset();
         }
 
         owner = nullptr;
       }
 
       element_type *get() const {
-        return reinterpret_cast<element_type *>(owner->_object_buf.data());
+        return owner ? std::addressof(*owner->_object) : nullptr;
       }
 
       element_type *operator->() {
-        return reinterpret_cast<element_type *>(owner->_object_buf.data());
+        return get();
       }
     };
 
@@ -451,8 +452,11 @@ namespace safe {
       std::lock_guard lg {_lock};
 
       if (!_count) {
-        new (_object_buf.data()) element_type;
-        if (_construct(*reinterpret_cast<element_type *>(_object_buf.data()))) {
+        _object.emplace();
+        if (_construct(*_object)) {
+          // Failed starts have not acquired a reference. Destroy their RAII
+          // members before another caller retries initialization.
+          _object.reset();
           return ptr_t {nullptr};
         }
       }
@@ -466,9 +470,9 @@ namespace safe {
     construct_f _construct;
     destruct_f _destruct;
 
-    std::array<std::uint8_t, sizeof(element_type)> _object_buf;
+    std::optional<element_type> _object;
 
-    std::uint32_t _count;
+    std::uint32_t _count = 0;
     std::mutex _lock;
   };
 
