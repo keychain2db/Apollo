@@ -238,6 +238,10 @@ editing the `conf` file in a text editor. Use the examples as reference.
     </tr>
 </table>
 
+### global_state_cmd
+
+A list of resume and pause command pairs shared by applications. `do` runs when the first client connects or resumes, and `undo` runs when all clients disconnect. Use the application's preparation commands to clean up at termination.
+
 ### notify_pre_releases
 
 <table>
@@ -283,6 +287,18 @@ editing the `conf` file in a text editor. Use the examples as reference.
             @endcode</td>
     </tr>
 </table>
+
+### hide_tray_controls
+
+Hide the Force Stop, Restart, and Quit commands in the tray menu.
+
+### enable_pairing
+
+Allow new client pairing through Apollo. Disabling pairing leaves existing client records in place.
+
+### enable_discovery
+
+Advertise Apollo for automatic discovery. Turning discovery off leaves manually configured client connections available.
 
 ## Input
 
@@ -687,6 +703,14 @@ editing the `conf` file in a text editor. Use the examples as reference.
     </tr>
 </table>
 
+### enable_input_only_mode
+
+Add an Input Only entry to the client app list. This mode forwards input without sending video or audio.
+
+### forward_rumble
+
+Forward controller vibration feedback to clients.
+
 ### keybindings
 
 <table>
@@ -873,6 +897,14 @@ editing the `conf` file in a text editor. Use the examples as reference.
     </tr>
 </table>
 
+### keep_sink_default
+
+Keep the selected virtual audio sink as the default when host audio output is disabled.
+
+### auto_capture_sink
+
+Switch capture to the current sink when the default audio sink changes.
+
 ### adapter_name
 
 <table>
@@ -1040,26 +1072,9 @@ editing the `conf` file in a text editor. Use the examples as reference.
     </tr>
 </table>
 
-### isolated_virtual_display_option
+### fallback_mode
 
-<table>
-    <tr>
-        <td>Description</td>
-        <td colspan="2">
-            Isolates the virtual display.
-            @note{Applies to Windows only.}
-        </td>
-    </tr>
-    <tr>
-        <td>Default</td>
-        <td colspan="2">@code{}disabled@endcode</td>
-    </tr>
-    <tr>
-        <td>enabled</td>
-        <td>Change the position of the virtual display (and other displays if there is a hole)</td>
-    </tr>
-</table>
-
+Use this display mode when a client does not specify one or an application is launched through the Web UI. The format is `WIDTHxHEIGHTxFPS`.
 
 ### dd_configuration_option
 
@@ -1416,6 +1431,14 @@ editing the `conf` file in a text editor. Use the examples as reference.
     </tr>
 </table>
 
+### headless_mode
+
+Launch applications on a virtual display when using Apollo-managed display topology.
+
+### double_refreshrate
+
+Create Apollo virtual displays at twice the requested refresh rate. The streamed frame rate stays at the client's requested rate.
+
 ### max_bitrate
 
 <table>
@@ -1464,6 +1487,27 @@ editing the `conf` file in a text editor. Use the examples as reference.
         <td>Specify your own value. The real minimum may differ from this value.</td>
     </tr>
 </table>
+
+### isolated_virtual_display_option
+
+<table>
+    <tr>
+        <td>Description</td>
+        <td colspan="2">
+            Isolates the virtual display.
+            @note{Applies to Windows only.}
+        </td>
+    </tr>
+    <tr>
+        <td>Default</td>
+        <td colspan="2">@code{}disabled@endcode</td>
+    </tr>
+    <tr>
+        <td>enabled</td>
+        <td>Change the position of the virtual display (and other displays if there is a hole)</td>
+    </tr>
+</table>
+
 
 ## Network
 
@@ -1930,6 +1974,22 @@ editing the `conf` file in a text editor. Use the examples as reference.
     </tr>
 </table>
 
+### limit_framerate
+
+Limit capture to the client's requested frame rate.
+
+### envvar_compatibility_mode
+
+Use the compatibility format for Apollo's launch environment variables when older tools depend on it.
+
+### legacy_ordering
+
+Enable the legacy app-list ordering convention for clients that need it. Clients or scripts with limited UTF-8 support may display the ordering markers.
+
+### ignore_encoder_probe_failure
+
+Allow stream setup to proceed after an encoder probe fails. Streaming still requires a working encoder.
+
 ### hevc_mode
 
 <table>
@@ -2378,6 +2438,10 @@ editing the `conf` file in a text editor. Use the examples as reference.
             @endcode</td>
     </tr>
 </table>
+
+### nvenc_intra_refresh
+
+Enable NVENC intra refresh for clients that require it.
 
 ## Intel QuickSync Encoder
 
