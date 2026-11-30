@@ -583,6 +583,7 @@ namespace config {
   sunshine_t sunshine {
     false, // hide_tray_controls
     true, // enable_pairing
+    false, // restrict_new_clients
     true, // enable_discovery
     false, // envvar_compatibility_mode
     "en",  // locale
@@ -1300,6 +1301,7 @@ namespace config {
     bool_f(vars, "system_tray", sunshine.system_tray);
     bool_f(vars, "hide_tray_controls", sunshine.hide_tray_controls);
     bool_f(vars, "enable_pairing", sunshine.enable_pairing);
+    bool_f(vars, "restrict_new_clients", sunshine.restrict_new_clients);
     bool_f(vars, "enable_discovery", sunshine.enable_discovery);
     bool_f(vars, "envvar_compatibility_mode", sunshine.envvar_compatibility_mode);
     bool_f(vars, "notify_pre_releases", sunshine.notify_pre_releases);

@@ -261,6 +261,7 @@ namespace config {
   struct sunshine_t {
     bool hide_tray_controls;
     bool enable_pairing;
+    bool restrict_new_clients;  // Interactive streaming only; no remote commands or data transfer by default.
     bool enable_discovery;
     bool envvar_compatibility_mode;
     std::string locale;
