@@ -17,6 +17,8 @@ namespace osms::ridd
         return (uint64_t(static_cast<uint32_t>(luid.HighPart)) << 32) | luid.LowPart;
     }
 
+    inline std::optional<MonitorContainer> ReadMonitorContainer(const std::wstring& path);
+
     inline std::optional<std::wstring> ResolveCcdSource(const DisplayBinding& binding, bool& denied)
     {
         denied = false;
@@ -44,6 +46,20 @@ namespace osms::ridd
             }
             const auto index = SelectUniqueDisplayPath(identities, binding);
             if (!index) return {};
+            // Target IDs can be reused after monitor departure. Confirm the
+            // per-arrival container on the CCD path too, not just on denial.
+            DISPLAYCONFIG_TARGET_DEVICE_NAME target{};
+            target.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME;
+            target.header.size = sizeof(target);
+            target.header.adapterId = paths[*index].targetInfo.adapterId;
+            target.header.id = paths[*index].targetInfo.id;
+            const LONG targetResult = DisplayConfigGetDeviceInfo(&target.header);
+            if (targetResult == ERROR_ACCESS_DENIED) { denied = true; return {}; }
+            if (targetResult != ERROR_SUCCESS) return {};
+            const auto pathEnd = std::find(std::begin(target.monitorDevicePath), std::end(target.monitorDevicePath), L'\0');
+            if (pathEnd == std::begin(target.monitorDevicePath) || pathEnd == std::end(target.monitorDevicePath)) return {};
+            const auto container = ReadMonitorContainer(std::wstring(std::begin(target.monitorDevicePath), pathEnd));
+            if (!container || *container != binding.Container) return {};
             DISPLAYCONFIG_SOURCE_DEVICE_NAME source{};
             source.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
             source.header.size = sizeof(source);
