@@ -58,3 +58,35 @@ TEST(ThreadSafe, RetiredEventRejectsBufferedSignal) {
   event.raise(2);
   EXPECT_EQ(event.pop(0ms), std::optional<int>(2));
 }
+
+TEST(ThreadSafe, ExpiredPostsAreRecreated) {
+  auto mailbox = std::make_shared<safe::mail_raw_t>();
+  // Reproduce the interval before a retiring post acquires the cleanup lock.
+  mailbox->id_to_post.emplace("queue", std::weak_ptr<void> {});
+  mailbox->id_to_post.emplace("event", std::weak_ptr<void> {});
+  auto queue = mailbox->queue<int>("queue");
+  auto event = mailbox->event<int>("event");
+  ASSERT_TRUE(queue);
+  ASSERT_TRUE(event);
+  queue->raise(1);
+  event->raise(2);
+  mailbox->cleanup();
+  EXPECT_EQ(mailbox->queue<int>("queue"), queue);
+  EXPECT_EQ(mailbox->event<int>("event"), event);
+  EXPECT_EQ(queue->pop(0ms), std::optional<int>(1));
+  EXPECT_EQ(event->pop(0ms), std::optional<int>(2));
+}
+
+TEST(ThreadSafe, SamePostNameInIndependentMailboxes) {
+  auto first = std::make_shared<safe::mail_raw_t>();
+  auto second = std::make_shared<safe::mail_raw_t>();
+  auto native = first->queue<int>("packets");
+  auto alternative = second->queue<int>("packets");
+  EXPECT_NE(native, alternative);
+  native->raise(1);
+  alternative->raise(2);
+  alternative->stop();
+  EXPECT_FALSE(alternative->pop(0ms));
+  EXPECT_EQ(native->pop(0ms), std::optional<int>(1));
+  EXPECT_TRUE(native->running());
+}

@@ -509,7 +509,12 @@ namespace safe {
 
       auto it = id_to_post.find(id);
       if (it != std::end(id_to_post)) {
-        return lock<event_t<T>>(it->second);
+        if (auto post = lock<event_t<T>>(it->second)) {
+          return post;
+        }
+        // The last strong reference may have been released while its destructor
+        // is waiting to clean up the mailbox. Never return an expired post.
+        id_to_post.erase(it);
       }
 
       auto post = std::make_shared<typename event_t<T>::element_type>(shared_from_this());
@@ -524,7 +529,10 @@ namespace safe {
 
       auto it = id_to_post.find(id);
       if (it != std::end(id_to_post)) {
-        return lock<queue_t<T>>(it->second);
+        if (auto post = lock<queue_t<T>>(it->second)) {
+          return post;
+        }
+        id_to_post.erase(it);
       }
 
       auto post = std::make_shared<typename queue_t<T>::element_type>(shared_from_this(), 32);
@@ -536,13 +544,11 @@ namespace safe {
     void cleanup() {
       std::lock_guard lg {mutex};
 
-      for (auto it = std::begin(id_to_post); it != std::end(id_to_post); ++it) {
-        auto &weak = it->second;
-
-        if (weak.expired()) {
-          id_to_post.erase(it);
-
-          return;
+      for (auto it = std::begin(id_to_post); it != std::end(id_to_post);) {
+        if (it->second.expired()) {
+          it = id_to_post.erase(it);
+        } else {
+          ++it;
         }
       }
     }
