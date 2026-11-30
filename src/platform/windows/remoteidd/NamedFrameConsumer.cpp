@@ -49,35 +49,38 @@ namespace osms::ridd
         Release();
         m_mutex.Reset(); m_texture.Reset(); m_textureName.clear();
         m_lastAcquiredFrame = 0;
+        m_lastObserved = {};
         if (m_slot) { UnmapViewOfFile(m_slot); m_slot = nullptr; }
         if (m_map) { CloseHandle(m_map); m_map = nullptr; }
         if (m_ready) { CloseHandle(m_ready); m_ready = nullptr; }
     }
 
-    bool NamedFrameConsumer::Read(NamedFrameInfo& frame) const
+    NamedFrameConsumer::SlotRead NamedFrameConsumer::Read(NamedFrameInfo& frame) const
     {
-        return m_slot && m_slot->Version == kNamedFrameVersion && m_slot->SessionId == m_session &&
-            m_slot->MonitorIndex == m_monitor && !m_slot->Reserved && ReadNamedFrame(m_slot, frame) &&
-            ValidNamedFrame(frame, m_ns);
+        if (!m_slot || m_slot->Version != kNamedFrameVersion || m_slot->SessionId != m_session ||
+            m_slot->MonitorIndex != kPrimaryCaptureConnector || m_slot->Reserved) return SlotRead::Invalid;
+        if (!ReadNamedFrame(m_slot, frame)) return SlotRead::Busy;
+        return ClassifyNamedFrame(frame, m_lastObserved, m_lastAcquiredFrame, m_ns) == NamedFrameAvailability::Invalid ?
+            SlotRead::Invalid : SlotRead::Valid;
     }
 
     NamedFrameConsumer::Wait NamedFrameConsumer::WaitFrame(DWORD timeout)
     {
         if (!m_ready) return Wait::Error;
-        // The auto-reset event is a wakeup hint, not the authority for frame
-        // availability. The first frame can already be present at consumer open,
-        // and a previous wait can consume the event before a busy mutex is acquired.
+        // The event is only a hint: another reader may consume it. A stable
+        // invalid descriptor is not an idle desktop, even after a timeout.
         NamedFrameInfo latest{};
-        if (Read(latest) && IsNewNamedFrame(latest, m_lastAcquiredFrame)) return Wait::Frame;
-        switch (WaitForSingleObject(m_ready, timeout))
-        {
-        case WAIT_OBJECT_0:
-            if (!Read(latest)) return Wait::Error;
-            return IsNewNamedFrame(latest, m_lastAcquiredFrame) ? Wait::Frame : Wait::Timeout;
-        case WAIT_TIMEOUT:
-            return Read(latest) && IsNewNamedFrame(latest, m_lastAcquiredFrame) ? Wait::Frame : Wait::Timeout;
-        default: return Wait::Error;
-        }
+        const auto initial = Read(latest);
+        if (initial == SlotRead::Valid && IsNewNamedFrame(latest, m_lastAcquiredFrame)) return Wait::Frame;
+        // Before any successful acquisition, an empty slot may simply be
+        // waiting for its first frame. Once observed, fail closed immediately.
+        if (initial == SlotRead::Invalid && m_lastObserved.FrameId) return Wait::Error;
+        const auto wait = WaitForSingleObject(m_ready, timeout);
+        if (wait != WAIT_OBJECT_0 && wait != WAIT_TIMEOUT) return Wait::Error;
+        const auto read = Read(latest);
+        if (read == SlotRead::Invalid) return Wait::Error;
+        if (read == SlotRead::Busy) return Wait::Timeout;
+        return IsNewNamedFrame(latest, m_lastAcquiredFrame) ? Wait::Frame : Wait::Timeout;
     }
 
     bool NamedFrameConsumer::OpenTexture(const NamedFrameInfo& frame)
@@ -99,13 +102,14 @@ namespace osms::ridd
         if (!texture || !info || m_held) return false;
         *texture = nullptr;
         NamedFrameInfo before{}, now{};
-        if (!Read(before) || !IsNewNamedFrame(before, m_lastAcquiredFrame) || !OpenTexture(before)) return false;
+        if (Read(before) != SlotRead::Valid || !IsNewNamedFrame(before, m_lastAcquiredFrame) || !OpenTexture(before)) return false;
         const HRESULT hr = m_mutex->AcquireSync(0, timeout);
         if (hr == static_cast<HRESULT>(WAIT_ABANDONED))
         { m_mutex.Reset(); m_texture.Reset(); m_textureName.clear(); return false; }
         if (hr != S_OK) return false;
         m_held = true;
-        if (!Read(now) || !IsNewNamedFrame(now, m_lastAcquiredFrame) || !SameNamedTexture(before, now, m_ns)) { Release(); return false; }
+        if (Read(now) != SlotRead::Valid || !IsNewNamedFrame(now, m_lastAcquiredFrame) ||
+            !NamedFrameFollows(now, before, m_ns) || !SameNamedTexture(before, now, m_ns)) { Release(); return false; }
         D3D11_TEXTURE2D_DESC desc{};
         m_texture->GetDesc(&desc);
         LARGE_INTEGER qpc{};
@@ -114,6 +118,7 @@ namespace osms::ridd
             desc.MipLevels != 1 || desc.ArraySize != 1 || desc.SampleDesc.Count != 1)
         { Release(); return false; }
         *texture = m_texture.Get(); (*texture)->AddRef(); *info = now;
+        m_lastObserved = now;
         if (consume) m_lastAcquiredFrame = now.FrameId;
         return true;
     }

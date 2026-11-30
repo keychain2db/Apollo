@@ -45,5 +45,18 @@ int main()
     copy = frame; copy.RefreshDenom = 0; assert(!ValidNamedFrame(copy, L"Global\\"));
     copy = frame; copy.RefreshNumer = UINT32_MAX; assert(!ValidNamedFrame(copy, L"Global\\"));
     copy = frame; std::memset(copy.TextureName, 'a', sizeof(copy.TextureName)); assert(!ValidNamedFrame(copy, L"Global\\"));
+    assert(ClassifyNamedFrame(frame, {}, 0, L"Global\\") == NamedFrameAvailability::Fresh);
+    assert(ClassifyNamedFrame(frame, frame, 0, L"Global\\") == NamedFrameAvailability::Fresh); // non-consuming probe
+    assert(ClassifyNamedFrame(frame, frame, 1, L"Global\\") == NamedFrameAvailability::Idle);
+    assert(ClassifyNamedFrame({}, frame, 1, L"Global\\") == NamedFrameAvailability::Invalid);
+    assert(ClassifyNamedFrame(frame, next, 0, L"Global\\") == NamedFrameAvailability::Invalid);
+    auto reused = frame; reused.Width++;
+    assert(!NamedFrameFollows(reused, frame, L"Global\\"));
+    reused = frame; reused.QpcPresent++;
+    assert(!NamedFrameFollows(reused, frame, L"Global\\"));
+    reused = frame; reused.TextureName[name.size() - 1] = '1';
+    assert(!NamedFrameFollows(reused, frame, L"Global\\"));
+    reused.FrameId++;
+    assert(NamedFrameFollows(reused, frame, L"Global\\"));
     std::cout << "Named frame contract passed\n";
 }

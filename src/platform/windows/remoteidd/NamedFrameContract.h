@@ -87,6 +87,29 @@ namespace osms::ridd
         return frame.FrameId > lastAcquired;
     }
 
+    // Non-consuming probes also observe frame identity. Repeating an idle
+    // frame is legal, but reusing its sequence for different metadata is not.
+    inline bool NamedFrameFollows(const NamedFrameInfo& frame, const NamedFrameInfo& previous,
+                                  std::wstring_view ns)
+    {
+        if (!ValidNamedFrame(frame, ns) || frame.FrameId < previous.FrameId) return false;
+        if (frame.FrameId > previous.FrameId) return true;
+        return frame.QpcPresent == previous.QpcPresent && frame.Width == previous.Width &&
+            frame.Height == previous.Height && frame.RefreshNumer == previous.RefreshNumer &&
+            frame.RefreshDenom == previous.RefreshDenom && frame.DxgiFormat == previous.DxgiFormat &&
+            frame.Reserved == previous.Reserved && FrameTextureNameView(frame, ns) == FrameTextureNameView(previous, ns);
+    }
+
+    enum class NamedFrameAvailability { Invalid, Idle, Fresh };
+
+    inline NamedFrameAvailability ClassifyNamedFrame(const NamedFrameInfo& frame, const NamedFrameInfo& observed,
+                                                     uint64_t consumed, std::wstring_view ns)
+    {
+        if (!NamedFrameFollows(frame, observed, ns) || frame.FrameId < consumed)
+            return NamedFrameAvailability::Invalid;
+        return IsNewNamedFrame(frame, consumed) ? NamedFrameAvailability::Fresh : NamedFrameAvailability::Idle;
+    }
+
     inline bool SameNamedTexture(const NamedFrameInfo& a, const NamedFrameInfo& b,
                                  std::wstring_view ns)
     {

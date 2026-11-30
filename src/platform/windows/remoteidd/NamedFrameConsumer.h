@@ -22,7 +22,8 @@ namespace osms::ridd
         bool Acquire(DWORD timeout, ID3D11Texture2D** texture, NamedFrameInfo* info, bool consume = true);
         void Release();
     private:
-        bool Read(NamedFrameInfo& frame) const;
+        enum class SlotRead { Invalid, Busy, Valid };
+        SlotRead Read(NamedFrameInfo& frame) const;
         bool OpenTexture(const NamedFrameInfo& frame);
         Microsoft::WRL::ComPtr<ID3D11Device1> m_device;
         const uint32_t m_session;
@@ -34,6 +35,7 @@ namespace osms::ridd
         Microsoft::WRL::ComPtr<IDXGIKeyedMutex> m_mutex;
         std::string m_textureName;
         uint64_t m_lastAcquiredFrame = 0;
+        NamedFrameInfo m_lastObserved{};
         bool m_held = false;
     };
 }
