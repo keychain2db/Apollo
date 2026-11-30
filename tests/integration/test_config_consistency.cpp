@@ -436,6 +436,13 @@ protected:
   }
 };
 
+// Managed integration controls deliberately have no ordinary Web UI widgets.
+// They are separately required to be documented and not exposed by config.html.
+static const std::set<std::string, std::less<>> managedIntegrationOptions = {
+  "external_display", "restrict_new_clients",
+  "remoteidd_channel", "remoteidd_display_binding"
+};
+
 TEST_F(ConfigConsistencyTest, AllConfigOptionsExistInAllFiles) {
   const auto cppOptions = extractConfigCppOptions();
   const auto htmlOptions = extractConfigHtmlOptions();
@@ -451,7 +458,7 @@ TEST_F(ConfigConsistencyTest, AllConfigOptionsExistInAllFiles) {
 
   // Check that all config.cpp options exist in other files (except internal ones)
   for (const auto &option : cppOptions) {
-    if (internalOptions.contains(option)) {
+    if (internalOptions.contains(option) || managedIntegrationOptions.contains(option)) {
       continue;  // Skip internal options
     }
 
@@ -464,6 +471,17 @@ TEST_F(ConfigConsistencyTest, AllConfigOptionsExistInAllFiles) {
       errorMsg += std::format("  {}\n", missing);
     }
     FAIL() << errorMsg;
+  }
+}
+
+TEST_F(ConfigConsistencyTest, ManagedIntegrationOptionsAreDocumentedAndNotExposedInUi) {
+  const auto cppOptions = extractConfigCppOptions();
+  const auto htmlOptions = extractConfigHtmlOptions();
+  const auto docs = file_handler::read_file("docs/remoteidd-integration.md");
+  for (const auto &option : managedIntegrationOptions) {
+    EXPECT_TRUE(cppOptions.contains(option)) << option;
+    EXPECT_FALSE(htmlOptions.contains(option)) << option;
+    EXPECT_NE(docs.find("`" + option + "`"), std::string::npos) << option;
   }
 }
 
@@ -633,7 +651,7 @@ TEST_F(ConfigConsistencyTest, TestFrameworkDetectsMissingOptions) {
 
   // Check that the fake option is detected as missing from other files
   for (const auto &option : modifiedCppOptions) {
-    if (internalOptions.contains(option)) {
+    if (internalOptions.contains(option) || managedIntegrationOptions.contains(option)) {
       continue;  // Skip internal options
     }
 
