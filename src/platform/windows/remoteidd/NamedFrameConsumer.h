@@ -20,11 +20,13 @@ namespace osms::ridd
         void Close();
         Wait WaitFrame(DWORD timeout);
         bool Acquire(DWORD timeout, ID3D11Texture2D** texture, NamedFrameInfo* info, bool consume = true);
-        void Release();
+        // A failed release makes the current shared resource unusable.
+        bool Release();
     private:
         enum class SlotRead { Invalid, Empty, Busy, Valid };
         SlotRead Read(NamedFrameInfo& frame) const;
         bool OpenTexture(const NamedFrameInfo& frame);
+        void RejectTexture();
         Microsoft::WRL::ComPtr<ID3D11Device1> m_device;
         const uint32_t m_session;
         const std::string m_id;
@@ -33,7 +35,7 @@ namespace osms::ridd
         const NamedFrameSlot* m_slot = nullptr;
         Microsoft::WRL::ComPtr<ID3D11Texture2D> m_texture;
         Microsoft::WRL::ComPtr<IDXGIKeyedMutex> m_mutex;
-        std::string m_textureName;
+        std::string m_textureName, m_rejectedTexture;
         NamedTextureOpenRetry m_openRetry;
         uint64_t m_lastAcquiredFrame = 0;
         NamedFrameInfo m_lastObserved{};

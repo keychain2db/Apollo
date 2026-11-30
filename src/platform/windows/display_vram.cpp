@@ -1757,7 +1757,7 @@ namespace platf::dxgi {
     capture_format = desc.Format;
     display_refresh_rate = {info.RefreshNumer, info.RefreshDenom};
     display_refresh_rate_rounded = std::lround(info.RefreshNumer / static_cast<double>(info.RefreshDenom));
-    return 0;
+    return consumer->Release() ? 0 : -1;
   }
 
   capture_e display_remoteidd_vram_t::snapshot(const pull_free_image_cb_t &pull_free_image_cb,
@@ -1795,6 +1795,7 @@ namespace platf::dxgi {
     if (last_frame == info.FrameId) return capture_e::timeout;
     last_frame = info.FrameId;
     device_ctx->CopyResource(d3d_img->capture_texture.get(), texture.get());
+    if (!consumer->Release()) return capture_e::reinit;
     d3d_img->blank = false;
     img->frame_timestamp = std::chrono::steady_clock::now() - qpc_time_difference(qpc_counter(), info.QpcPresent);
     img_out = std::move(img);

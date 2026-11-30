@@ -48,6 +48,7 @@ namespace osms::ridd
     {
         Release();
         m_mutex.Reset(); m_texture.Reset(); m_textureName.clear();
+        m_rejectedTexture.clear();
         m_lastAcquiredFrame = 0;
         m_lastObserved = {};
         m_openRetry.Reset();
@@ -62,8 +63,10 @@ namespace osms::ridd
             m_slot->MonitorIndex != kPrimaryCaptureConnector || m_slot->Reserved) return SlotRead::Invalid;
         if (!ReadNamedFrame(m_slot, frame)) return SlotRead::Busy;
         if (!m_lastObserved.FrameId && EmptyNamedFrame(frame)) return SlotRead::Empty;
-        return ClassifyNamedFrame(frame, m_lastObserved, m_lastAcquiredFrame, m_ns) == NamedFrameAvailability::Invalid ?
-            SlotRead::Invalid : SlotRead::Valid;
+        if (ClassifyNamedFrame(frame, m_lastObserved, m_lastAcquiredFrame, m_ns) == NamedFrameAvailability::Invalid ||
+            (!m_rejectedTexture.empty() && FrameTextureNameView(frame, m_ns) == std::string_view(m_rejectedTexture)))
+            return SlotRead::Invalid;
+        return SlotRead::Valid;
     }
 
     NamedFrameConsumer::Wait NamedFrameConsumer::WaitFrame(DWORD timeout)
@@ -113,9 +116,13 @@ namespace osms::ridd
         NamedFrameInfo before{}, now{};
         if (Read(before) != SlotRead::Valid || !IsNewNamedFrame(before, m_lastAcquiredFrame) || !OpenTexture(before)) return false;
         const HRESULT hr = m_mutex->AcquireSync(0, timeout);
-        if (hr == static_cast<HRESULT>(WAIT_ABANDONED))
-        { m_mutex.Reset(); m_texture.Reset(); m_textureName.clear(); return false; }
-        if (hr != S_OK) return false;
+        if (hr != S_OK)
+        {
+            // WAIT_TIMEOUT is ordinary contention. WAIT_ABANDONED and all
+            // other failures make this resource unsafe to reopen or reuse.
+            if (hr != static_cast<HRESULT>(WAIT_TIMEOUT)) RejectTexture();
+            return false;
+        }
         m_held = true;
         if (Read(now) != SlotRead::Valid || !IsNewNamedFrame(now, m_lastAcquiredFrame) ||
             !NamedFrameFollows(now, before, m_ns) || !SameNamedTexture(before, now, m_ns)) { Release(); return false; }
@@ -132,11 +139,19 @@ namespace osms::ridd
         return true;
     }
 
-    void NamedFrameConsumer::Release()
+    void NamedFrameConsumer::RejectTexture()
     {
-        if (!m_held) return;
+        m_rejectedTexture = std::move(m_textureName);
+        m_textureName.clear();
+        m_mutex.Reset(); m_texture.Reset();
+    }
+
+    bool NamedFrameConsumer::Release()
+    {
+        if (!m_held) return true;
         m_held = false;
-        if (FAILED(m_mutex->ReleaseSync(0)))
-        { m_mutex.Reset(); m_texture.Reset(); m_textureName.clear(); }
+        if (m_mutex->ReleaseSync(0) == S_OK) return true;
+        RejectTexture();
+        return false;
     }
 }
