@@ -32,6 +32,7 @@ namespace osms::ridd
     {
         Release();
         m_mutex.Reset(); m_texture.Reset(); m_textureName.clear();
+        m_lastAcquiredFrame = 0;
         if (m_slot) { UnmapViewOfFile(m_slot); m_slot = nullptr; }
         if (m_map) { CloseHandle(m_map); m_map = nullptr; }
         if (m_ready) { CloseHandle(m_ready); m_ready = nullptr; }
@@ -47,9 +48,16 @@ namespace osms::ridd
     NamedFrameConsumer::Wait NamedFrameConsumer::WaitFrame(DWORD timeout)
     {
         if (!m_ready) return Wait::Error;
+        // The auto-reset event is a wakeup hint, not the authority for frame
+        // availability. The first frame can already be present at consumer open,
+        // and a previous wait can consume the event before a busy mutex is acquired.
+        NamedFrameInfo latest{};
+        if (Read(latest) && latest.FrameId != m_lastAcquiredFrame) return Wait::Frame;
         switch (WaitForSingleObject(m_ready, timeout))
         {
-        case WAIT_OBJECT_0: { NamedFrameInfo f{}; return Read(f) ? Wait::Frame : Wait::Error; }
+        case WAIT_OBJECT_0:
+            if (!Read(latest)) return Wait::Error;
+            return latest.FrameId != m_lastAcquiredFrame ? Wait::Frame : Wait::Timeout;
         case WAIT_TIMEOUT: return Wait::Timeout;
         default: return Wait::Error;
         }
@@ -89,6 +97,7 @@ namespace osms::ridd
             desc.MipLevels != 1 || desc.ArraySize != 1 || desc.SampleDesc.Count != 1)
         { Release(); return false; }
         *texture = m_texture.Get(); (*texture)->AddRef(); *info = now;
+        m_lastAcquiredFrame = now.FrameId;
         return true;
     }
 

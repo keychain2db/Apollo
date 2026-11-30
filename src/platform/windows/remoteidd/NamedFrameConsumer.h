@@ -33,6 +33,7 @@ namespace osms::ridd
         Microsoft::WRL::ComPtr<ID3D11Texture2D> m_texture;
         Microsoft::WRL::ComPtr<IDXGIKeyedMutex> m_mutex;
         std::string m_textureName;
+        uint64_t m_lastAcquiredFrame = 0;
         bool m_held = false;
     };
 }
