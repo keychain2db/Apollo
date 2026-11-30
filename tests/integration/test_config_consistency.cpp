@@ -378,7 +378,8 @@ protected:
       missingFromFiles.push_back(std::format("configuration.md missing: {}", option));
     }
 
-    if (!jsonOptions.contains(option)) {
+    // keybindings is a documented file setting with no rendered UI control.
+    if (option != "keybindings" && !jsonOptions.contains(option)) {
       missingFromFiles.push_back(std::format("en.json missing: {}", option));
     }
   }
@@ -663,7 +664,8 @@ TEST_F(ConfigConsistencyTest, TestFrameworkDetectsMissingOptions) {
       missingFromFiles.push_back(std::format("configuration.md missing: {}", option));
     }
 
-    if (!jsonOptions.contains(option)) {
+    // keybindings is a documented file setting with no rendered UI control.
+    if (option != "keybindings" && !jsonOptions.contains(option)) {
       missingFromFiles.push_back(std::format("en.json missing: {}", option));
     }
   }

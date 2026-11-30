@@ -30,6 +30,12 @@ namespace nvhttp {
   using args_t = SimpleWeb::CaseInsensitiveMultimap;
   using cmd_list_t = std::list<crypto::command_entry_t>;
 
+  // Ending the running application is a host action, even when the client
+  // would have permission to view that application.
+  constexpr crypto::PERM required_launch_permission(bool terminates_app, bool resumes_app) {
+    return !terminates_app && resumes_app ? crypto::PERM::_allow_view : crypto::PERM::launch;
+  }
+
   /**
    * @brief The protocol version.
    * @details The version of the GameStream protocol we are mocking.
